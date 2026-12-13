@@ -1,0 +1,15 @@
+{
+  "sheet": "SLP/u_all_villager_default_walkA_x4.SLP",
+  "palette": "Palettes/01_units.pal",
+  "player_palette": "Palettes/playercolor_blue.pal",
+  "palette_id": 1,
+  "directions": 32,
+  "frames_per_direction": 45,
+  "front_index": 8,
+  "canvas_size": 172,
+  "anchor": [86, 149],
+  "volume_min": [-55, -55, -5],
+  "volume_max": [55, 55, 208],
+  "ground_z": -1,
+  "meters_per_pixel": 0.011
+}

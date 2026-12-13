@@ -1,0 +1,27 @@
+{
+  "preset": "villager_walk",
+  "phase": 0,
+  "source_sha256": "90fcf1fd8b04c9d8d4b48f4b15f47385383e9e4f8d110752991f561316bfbda1",
+  "reference_glb_sha256": "51510bd56b5dbb86ad1603fe7aea5aea227dcca0d4380b1c3cf5f894e767e8dd",
+  "directions": 32,
+  "elevation_degrees": 30,
+  "held_out_iou": 0.9301,
+  "triangles": 36000,
+  "base_color_size": [1024, 1024],
+  "comparison_height_px": 148,
+  "blender_version": "4.5.9",
+  "rendered_silhouettes": {
+    "mean_iou": 0.9515,
+    "iou_by_azimuth": {
+      "0": 0.9512,
+      "45": 0.9571,
+      "90": 0.9492,
+      "135": 0.9528,
+      "180": 0.9424,
+      "225": 0.9404,
+      "270": 0.9541,
+      "315": 0.9651
+    }
+  },
+  "pixal3d_mean_iou": {"stock": 0.7527, "game_camera_30": 0.8682}
+}
