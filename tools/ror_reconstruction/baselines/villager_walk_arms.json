@@ -1,0 +1,204 @@
+{
+  "sprite_sheet": "SLP/u_all_villager_default_walkA_x4.SLP",
+  "source_sha256": "07f14626971e8f58ff4749795dc954e1bd78f7bc9b806a6d6bec4ca84ebc9009",
+  "glb_sha256": "bb7522ea690d7e052f449035c4ede158b4ba20bbca2e800a3581db7c9b573969",
+  "blender": "4.5.9 LTS",
+  "phases": 45,
+  "views_per_phase": 32,
+  "registered_pairs": 1440,
+  "meshes": 1,
+  "triangles": 36000,
+  "joints": 25,
+  "texture_size_px": [
+    1024,
+    1024
+  ],
+  "rebaked_texels": 198192,
+  "animation": {
+    "clip": "Walk",
+    "channels": 26,
+    "keys_per_channel_including_loop": 46,
+    "identical_to_source": {
+      "all_channel_times_and_values": true,
+      "joint_nodes_and_inverse_bind_matrices": true,
+      "indices_and_uv": true,
+      "bind_positions_below_0_96m": true
+    }
+  },
+  "fit": {
+    "wall_fit": 0.5,
+    "shoulder_drop_fraction": 0.46,
+    "fold_radius_m": 0.03,
+    "narrow": 0.2
+  },
+  "khronos": {
+    "version": "2.0.0-dev.3.10",
+    "errors": 0,
+    "warnings": 0
+  },
+  "topology": {
+    "weld_tolerance_decimal_places_m": 6,
+    "vertices_after_weld": 18001,
+    "component_vertices": [
+      18001
+    ],
+    "faces": 36000,
+    "boundary_edges": 0,
+    "edges_over_two_faces": 2,
+    "rest_area_under_1e-12_m2": 0
+  },
+  "sections": {
+    "before": {
+      "section_height_m": 1.2,
+      "bind_fold_height_m": {
+        "L": 1.1176037207245826,
+        "R": 1.1655484640505165
+      },
+      "phases_with_separate_left_and_right_arms": 0,
+      "phases_with_three_disjoint_contours": 0,
+      "phases_with_joined_shoulders_at_1_33m": 45,
+      "min_gap_m_each_side_L_R": [
+        0.0,
+        0.0
+      ],
+      "median_gap_m_each_side_L_R": [
+        0.0,
+        0.0
+      ]
+    },
+    "after": {
+      "section_height_m": 1.2,
+      "bind_fold_height_m": {
+        "L": 1.2528346743434668,
+        "R": 1.2549768461612987
+      },
+      "phases_with_separate_left_and_right_arms": 45,
+      "phases_with_three_disjoint_contours": 42,
+      "phases_with_joined_shoulders_at_1_33m": 45,
+      "min_gap_m_each_side_L_R": [
+        0.007476449933515309,
+        0.007421457644532801
+      ],
+      "median_gap_m_each_side_L_R": [
+        0.012910798920798931,
+        0.013845392402619568
+      ]
+    }
+  },
+  "motion": {
+    "before": {
+      "walk_samples": 90,
+      "tolerance_m": 0.0001,
+      "samples_with_lateral_chest_or_shoulder_crossings": 24,
+      "max_lateral_chest_or_shoulder_pairs": 36,
+      "samples_with_crossings_involving_an_arm": 23,
+      "max_pairs_involving_an_arm": 28,
+      "abducted_55_deg": {
+        "arm_vs_torso_pairs": 0,
+        "all_pairs_involving_an_arm": 0,
+        "crossings": 0,
+        "p95_edge_stretch": 2.0127428919087653,
+        "edges_stretched_over_50pct": 1537,
+        "edges": 12647
+      },
+      "acceptance": {
+        "checked_keys_and_midpoints": true,
+        "arms_clear_of_chest_at_1_20m_every_phase": false,
+        "shoulders_joined_at_1_33m_every_phase": true,
+        "no_lateral_chest_or_shoulder_crossings": false,
+        "no_crossings_involving_an_arm": false
+      }
+    },
+    "after": {
+      "walk_samples": 90,
+      "tolerance_m": 0.0001,
+      "samples_with_lateral_chest_or_shoulder_crossings": 0,
+      "max_lateral_chest_or_shoulder_pairs": 0,
+      "samples_with_crossings_involving_an_arm": 0,
+      "max_pairs_involving_an_arm": 0,
+      "abducted_55_deg": {
+        "arm_vs_torso_pairs": 0,
+        "all_pairs_involving_an_arm": 0,
+        "crossings": 0,
+        "p95_edge_stretch": 1.3797831814130934,
+        "edges_stretched_over_50pct": 329,
+        "edges": 12869
+      },
+      "acceptance": {
+        "checked_keys_and_midpoints": true,
+        "arms_clear_of_chest_at_1_20m_every_phase": true,
+        "shoulders_joined_at_1_33m_every_phase": true,
+        "no_lateral_chest_or_shoulder_crossings": true,
+        "no_crossings_involving_an_arm": true
+      }
+    }
+  },
+  "registered_game_views": {
+    "before": {
+      "all_views_gap": {
+        "reference_pixels": 9118,
+        "predicted_pixels": 5603,
+        "matched_pixels": 3872,
+        "iou": 0.35689925338740897,
+        "recall": 0.42465452950208377,
+        "precision": 0.6910583615920043
+      },
+      "rear_nine_views_gap": {
+        "reference_pixels": 3352,
+        "predicted_pixels": 2200,
+        "matched_pixels": 1694,
+        "iou": 0.439087610160705,
+        "recall": 0.5053699284009546,
+        "precision": 0.77
+      },
+      "rear_view_gap": {
+        "reference_pixels": 533,
+        "predicted_pixels": 381,
+        "matched_pixels": 268,
+        "iou": 0.4148606811145511,
+        "recall": 0.5028142589118199,
+        "precision": 0.7034120734908137
+      },
+      "full_silhouette_mean_iou": 0.9450934689287828
+    },
+    "after": {
+      "all_views_gap": {
+        "reference_pixels": 9118,
+        "predicted_pixels": 9703,
+        "matched_pixels": 5467,
+        "iou": 0.40939044481054365,
+        "recall": 0.5995832419390217,
+        "precision": 0.5634339894877873
+      },
+      "rear_nine_views_gap": {
+        "reference_pixels": 3352,
+        "predicted_pixels": 4183,
+        "matched_pixels": 2309,
+        "iou": 0.4418293149636433,
+        "recall": 0.6888424821002387,
+        "precision": 0.5519961749940234
+      },
+      "rear_view_gap": {
+        "reference_pixels": 533,
+        "predicted_pixels": 763,
+        "matched_pixels": 435,
+        "iou": 0.5052264808362369,
+        "recall": 0.8161350844277674,
+        "precision": 0.5701179554390564
+      },
+      "full_silhouette_mean_iou": 0.9446641413277149
+    }
+  },
+  "remaining_garment_intersections": {
+    "keys": {
+      "sample_count": 45,
+      "samples_with_blue_leg_crossings": 21,
+      "max_crossing_pairs": 40
+    },
+    "midpoints": {
+      "sample_count": 45,
+      "samples_with_blue_leg_crossings": 21,
+      "max_crossing_pairs": 40
+    }
+  }
+}

@@ -100,7 +100,7 @@ def crossing_center(first, second):
     return np.mean(hits, axis=0).round(6).tolist()
 
 
-def crossings(points, faces, welded, blue, leg, left, epsilon):
+def intersecting_pairs(points, faces, welded, epsilon):
     tree = BVHTree.FromPolygons(points, faces, all_triangles=True)
     pairs = np.asarray(tree.overlap(tree), dtype=np.int32).reshape(-1, 2)
     a, b = pairs[pairs[:, 0] < pairs[:, 1]].T
@@ -108,7 +108,11 @@ def crossings(points, faces, welded, blue, leg, left, epsilon):
     a, b = a[~adjacent], b[~adjacent]
     first, second = points[faces[a]], points[faces[b]]
     hit = plane_straddles(first, second, epsilon) & plane_straddles(second, first, epsilon)
-    a, b = a[hit], b[hit]
+    return a[hit], b[hit]
+
+
+def crossings(points, faces, welded, blue, leg, left, epsilon):
+    a, b = intersecting_pairs(points, faces, welded, epsilon)
     hem_leg = (blue[a] & leg[b]) | (leg[a] & blue[b])
     leg_ids = np.where(leg[a[hem_leg]], a[hem_leg], b[hem_leg])
     markers = [crossing_center(points[faces[i]], points[faces[j]]) for i, j in zip(a[hem_leg], b[hem_leg])]
