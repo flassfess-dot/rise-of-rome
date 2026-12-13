@@ -12,10 +12,8 @@ def iou(a, b):
     return np.count_nonzero(a & b, axis=(-1, -2)) / np.count_nonzero(a | b, axis=(-1, -2))
 
 
-def measure(cycle, rendered, destination=None):
-    setup = json.loads((cycle / "cycle-input.json").read_text(encoding="utf-8"))["preset"]
-    camera = json.loads((rendered / "render.json").read_text(encoding="utf-8"))
-    n, directions = camera["frames"], camera["directions"]
+def native_projection(setup, camera):
+    """Map native sprite pixel centres to the registered Blender render."""
     width = setup["canvas_size"]
     meters = setup["meters_per_pixel"]
     elevation = math.radians(camera["elevation"])
@@ -25,6 +23,14 @@ def measure(cycle, rendered, destination=None):
     # Pillow samples destination pixels at their centres; the SLP anchor uses integer pixel indices.
     affine = (scale, 0, camera["width"] / 2 - scale * (anchor_x + 0.5),
               0, scale, camera["height"] / 2 - scale * (center_y + 0.5))
+    return (width, width), affine
+
+
+def measure(cycle, rendered, destination=None):
+    setup = json.loads((cycle / "cycle-input.json").read_text(encoding="utf-8"))["preset"]
+    camera = json.loads((rendered / "render.json").read_text(encoding="utf-8"))
+    n, directions = camera["frames"], camera["directions"]
+    size, affine = native_projection(setup, camera)
     matches = []
     transitions = []
     first = previous = None
@@ -42,7 +48,7 @@ def measure(cycle, rendered, destination=None):
                     raise ValueError(f"Empty render at phase {phase}, view {view}")
                 if bounds[0] == 0 or bounds[1] == 0 or bounds[2] == image.width or bounds[3] == image.height:
                     clipped += 1
-                projected = alpha.transform((width, width), Image.Transform.AFFINE,
+                projected = alpha.transform(size, Image.Transform.AFFINE,
                                             affine, resample=Image.Resampling.BILINEAR)
                 models.append(np.asarray(projected) > 127)
         masks = (np.array(originals), np.array(models))

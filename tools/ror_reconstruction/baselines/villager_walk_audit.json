@@ -1,0 +1,161 @@
+{
+  "glb_sha256": "07f14626971e8f58ff4749795dc954e1bd78f7bc9b806a6d6bec4ca84ebc9009",
+  "sprite_sheet": "SLP/u_all_villager_default_walkA_x4.SLP",
+  "phases": 45,
+  "views_per_phase": 32,
+  "registered_pairs": 1440,
+  "khronos": {
+    "version": "2.0.0-dev.3.10",
+    "original": {
+      "numErrors": 0,
+      "numWarnings": 9860,
+      "numInfos": 0,
+      "numHints": 4,
+      "messages_by_code": {
+        "BUFFER_VIEW_TARGET_MISSING": 4,
+        "NODE_SKINNED_MESH_NON_ROOT": 1,
+        "ACCESSOR_JOINTS_USED_ZERO_WEIGHT": 9859
+      }
+    },
+    "normalized": {
+      "numErrors": 0,
+      "numWarnings": 0,
+      "numInfos": 0,
+      "numHints": 0,
+      "messages_by_code": {}
+    }
+  },
+  "blender": "4.5.9 LTS",
+  "topology": {
+    "weld_tolerance_decimal_places_m": 6,
+    "vertices_after_weld": 18001,
+    "component_vertices": [
+      18001
+    ],
+    "faces": 36000,
+    "boundary_edges": 0,
+    "edges_over_two_faces": 2,
+    "rest_area_under_1e-12_m2": 0
+  },
+  "compared_export": {
+    "sha256": "4cab6de177127092afa57ab3821f93cb6f41e05cb4c085b5948402cbf42179c6",
+    "maximum_vertex_displacement_m": 0.0,
+    "phases": 45,
+    "samples_including_midpoints": 90
+  },
+  "geometry": {
+    "tolerance_m": 0.0001,
+    "bind_pairs": 0,
+    "keys": {
+      "poses": 45,
+      "poses_with_crossings": 32,
+      "peak_crossings_phase": 28,
+      "peak_crossings_pairs": 427,
+      "poses_with_blue_leg_crossings": 21,
+      "blue_leg_peak_phase": 15,
+      "blue_leg_peak_pairs": 40,
+      "left_leg_at_peak": 2,
+      "right_leg_at_peak": 38
+    },
+    "midpoints": {
+      "poses": 45,
+      "poses_with_crossings": 31,
+      "peak_crossings_phase": 28.5,
+      "peak_crossings_pairs": 405,
+      "poses_with_blue_leg_crossings": 21,
+      "blue_leg_peak_phase": 14.5,
+      "blue_leg_peak_pairs": 40,
+      "left_leg_at_peak": 4,
+      "right_leg_at_peak": 36
+    }
+  },
+  "camera_comparison": {
+    "mask_rule": "A>127, B>1.25*R, B>1.15*G, B-R>12 (8-bit sRGB)",
+    "rig_silhouette_iou": {
+      "mean": 0.9450934689287828,
+      "p05": 0.9309330862943878,
+      "min": 0.9183804627249358,
+      "worst_phase": 25,
+      "worst_view": 4
+    },
+    "previous_blue_iou": {
+      "mean": 0.9148017941403465,
+      "p05": 0.863221732888878,
+      "min": 0.7982565379825654,
+      "worst_phase": 38,
+      "worst_view": 12
+    },
+    "rig_blue_iou": {
+      "mean": 0.87652630897036,
+      "p05": 0.8042158531061913,
+      "min": 0.7331639135959339,
+      "worst_phase": 12,
+      "worst_view": 2
+    }
+  },
+  "segformer_neural_labels": {
+    "weights_sha256": "8f86fd90c567afd4370b3cc3a7e81ed767a632b2832a738331af660acc0c4c68",
+    "device": "cuda",
+    "images": 2880,
+    "dominant_label_per_blue_region": {
+      "source": {
+        "Dress": 358,
+        "Skirt": 1009,
+        "Pants": 73
+      },
+      "rig": {
+        "Dress": 591,
+        "Skirt": 766,
+        "Pants": 79,
+        "Upper-clothes": 4
+      }
+    }
+  },
+  "mediapipe_pose": {
+    "weights_sha256": "5134a3aad27a58b93da0088d431f366da362b44e3ccfbe3462b3827a839011b1",
+    "mediapipe": "1.4.0",
+    "pairs": 1440,
+    "paired_detections": 1435,
+    "source_detections": 1435,
+    "rig_detections": 1440,
+    "min_joint_visibility_and_presence": 0.65,
+    "error_unit": "Euclidean image distance / game sprite silhouette height",
+    "all_joints": {
+      "points": 14921,
+      "median": 0.00908341314921149,
+      "p95": 0.02825959917107119
+    },
+    "per_joint": {
+      "shoulders": {
+        "points": 2870,
+        "median": 0.008122549369209656,
+        "p95": 0.027301038539339465
+      },
+      "elbows": {
+        "points": 2148,
+        "median": 0.007726836479688632,
+        "p95": 0.02193013841486479
+      },
+      "wrists": {
+        "points": 1876,
+        "median": 0.0068388526111771205,
+        "p95": 0.01922137307979816
+      },
+      "hips": {
+        "points": 2870,
+        "median": 0.010272941959511395,
+        "p95": 0.02796478831089912
+      },
+      "knees": {
+        "points": 2481,
+        "median": 0.01246348482086112,
+        "p95": 0.03666327254849104
+      },
+      "ankles": {
+        "points": 2676,
+        "median": 0.00934310119664892,
+        "p95": 0.030010418392704016
+      }
+    }
+  }
+}

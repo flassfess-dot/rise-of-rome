@@ -78,6 +78,30 @@ $blender = 'D:/Develop/Rise of Rome/.tools/villager-pixal3d/render/blender-4.5.9
 
 [Скелетный GLB](../../assets/converted/reconstruction/villager-rigged-walk/villager-rig.glb) открывается в программах с поддержкой glTF skin. В [редактируемой сцене Blender](../../assets/converted/reconstruction/villager-rigged-walk/villager-rig.blend) позы занимают кадры 0–44, ключ на кадре 45 повторяет начало. На [сравнительном видео](../../assets/converted/reconstruction/villager-rigged-walk/walk-rig-comparison.mp4) обе модели сняты с одинаковым светом, масштабом, наклоном камеры и игровой привязкой. Крупные планы показаны рядом, а в обзоре всех 32 направлений покадровая версия находится сверху. В последнем фрагменте поверх скелетной модели видны её анимированные кости. [Измерения полного сравнения](baselines/villager_skeletal_walk.json)
 
+## Проверка готового скелетного GLB
+
+Проверка заново открывает экспорт и использует сохранённые камеры. В папке `audit` будут отчёты по формату, геометрии, суставам и одежде. Параметры `$cycle`, `$rig` и `$blender` приведены выше. На проверенном компьютере дополнительные инструменты находятся на диске D.
+
+```powershell
+$qa = 'D:/Develop/Rise of Rome/.tools/villager-qa'
+$audit = "$rig/audit"
+$model = "$qa/segformer_b2_clothes"
+$vision = 'D:/Develop/Rise of Rome/.tools/villager-pixal3d/runtime/ComfyUI_windows_portable/python_embeded/python.exe'
+$pose = "$qa/pose-env/Scripts/python.exe"
+.\.venv\Scripts\python.exe tools/ror_reconstruction/audit_export.py "$rig/villager-rig.glb" "$audit/khronos.json" --validator "$qa/khronos/node_modules/gltf-validator" --clean-copy "$audit/villager-rig-clean.glb"
+& $blender --background --factory-startup --python-exit-code 1 --python tools/ror_reconstruction/audit_mesh.py -- $rig "$audit/geometry.json" --compare "$audit/villager-rig-clean.glb"
+& $vision tools/ror_reconstruction/audit_cloth.py $cycle $rig "$audit/clothing.json" --model $model --device cuda
+& $pose tools/ror_reconstruction/audit_pose.py $cycle $rig "$audit/pose.json" --model "$qa/pose_landmarker_full.task"
+& $vision tools/ror_reconstruction/review_walk_audit.py $cycle $rig $audit --model $model --output "$audit/walk-audit.png"
+```
+
+- Файл проверяет официальный пакет `gltf-validator@2.0.0-dev.3.10`. Опция `--clean-copy` нормализует индексы с нулевым весом, целевое назначение буферов и положение узла меша в иерархии этого экспортёра. Blender сравнивает координаты вершин исходного GLB и копии во всех ключевых позах и посередине каждого перехода. [Khronos glTF Validator](https://github.com/KhronosGroup/glTF-Validator)
+- Blender ищет сквозные пересечения несоседних треугольников в 45 ключевых позах и 45 промежуточных, включая замыкание цикла. Треугольники по обе стороны UV-шва считаются соседями при общей координате вершины в исходной позе с округлением до микрометра. Проверка отбирает пересечения плоскостей с допуском 0,1 мм. Отдельная пометка для повязки использует цвет атласа, высоту и веса костей ног. Точки в отчёте заданы в мировых координатах Blender в метрах. Касания, поверхности тела под соединённым с ним подолом и времена между выборками требуют отдельной оценки.
+- Синяя маска измеряет видимую окрашенную часть повязки при игровой привязке без выравнивания по кадру. Коричневый пояс в эту маску не входит. В режиме с `--model` SegFormer обрабатывает и оригиналы, и рендеры на одинаковом нейтральном фоне. Использованы локальные `config.json`, `preprocessor_config.json` и `model.safetensors` из ревизии `584abc1e1d260e23c0fc627c5217a09b2b461046` с PyTorch и Transformers. Нейросеть обучена на фотографиях. Категорию одежды проверяют по исходному игровому кадру. [SegFormer для одежды](https://huggingface.co/mattmdjaga/segformer_b2_clothes)
+- Для позы используется `mediapipe==1.4.0` в отдельной среде Python. Детектор работает на независимых кадрах. Сравнение включает координаты плеч, локтей, кистей, тазобедренных суставов, коленей и лодыжек, когда обе оценки видимости и присутствия не ниже 0,65. Ошибка выражена в долях высоты исходного персонажа на экране. Пропуски детектора записываются отдельно. [Документация Pose Landmarker](https://developers.google.com/edge/mediapipe/solutions/vision/pose_landmarker) · [Модель Full, ревизия 1](https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task)
+
+[Сводка прогона](baselines/villager_walk_audit.json) · [Наглядное сравнение](../../assets/converted/reconstruction/villager-rigged-walk/audit/walk-audit.png)
+
 ## Следующий объект
 
 Скопируйте пресет и задайте `--preset путь/к/объекту.json`. `--phase` выбирает другую фазу. Пресет описывает порядок ракурсов, размер холста, точку привязки, границы расчётного объёма в пикселях исходника и перевод в метры. Для другого объекта эти значения измеряются заново. Декодер покрывает использованный набор команд основного индексированного слоя DE 4.0X, в том числе в контейнере 4.2P. Для зданий, других форматов спрайтов и других анимаций параметры проверяются на их собственных кадрах.
