@@ -1,4 +1,6 @@
 """Project the colour from registered, visible source pixels into a shared UV atlas."""
+from io import BytesIO
+
 import numpy as np
 from PIL import Image, ImageDraw
 from scipy import ndimage as ndi
@@ -101,3 +103,14 @@ def bake(orbit, elevation, source, vertices, faces, size, output):
     asset = trimesh.Trimesh((positions @ game_to_gltf.T) * orbit.meters_per_pixel, indices,
                             vertex_normals=normals @ game_to_gltf.T, visual=visual, process=False)
     asset.export(output / "model.glb")
+
+
+def verify_glb(binary, triangle_count, size):
+    """Reload a self-contained export and check the geometry, UVs and embedded colour."""
+    scene = trimesh.load(BytesIO(binary), file_type="glb", force="scene", process=False)
+    mesh, = scene.geometry.values()
+    image = getattr(mesh.visual.material, "baseColorTexture", None)
+    if (len(mesh.faces) != triangle_count or mesh.visual.uv is None
+            or image is None or image.size != (size, size)):
+        raise ValueError("GLB geometry, UVs or embedded colour texture did not round-trip.")
+    return mesh

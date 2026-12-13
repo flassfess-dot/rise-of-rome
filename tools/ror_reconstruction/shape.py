@@ -50,7 +50,7 @@ def score_elevation(orbit, masks, distances, elevation):
     return float(np.mean(scores))
 
 
-def reconstruct_shape(orbit, source, target_faces):
+def reconstruct_shape(orbit, source, target_faces, *, elevation=None):
     masks = []
     for i in range(orbit.directions):
         with Image.open(frame_path(source, i)) as im:
@@ -61,13 +61,17 @@ def reconstruct_shape(orbit, source, target_faces):
     distances = np.float32([ndi.distance_transform_edt(m) - ndi.distance_transform_edt(~m)
                             for m in masks])
     distances = torch.from_numpy(distances).cuda()
-    coarse = range(16, 49, 4)
-    scores = {a: score_elevation(orbit, masks, distances, a) for a in coarse}
-    best = max(scores, key=scores.get)
-    for a in range(best - 3, best + 4):
-        if a not in scores:
-            scores[a] = score_elevation(orbit, masks, distances, a)
-    best = max(scores, key=scores.get)
+    if elevation is None:
+        coarse = range(16, 49, 4)
+        scores = {a: score_elevation(orbit, masks, distances, a) for a in coarse}
+        best = max(scores, key=scores.get)
+        for a in range(best - 3, best + 4):
+            if a not in scores:
+                scores[a] = score_elevation(orbit, masks, distances, a)
+        best = max(scores, key=scores.get)
+    else:
+        best = elevation
+        scores = {best: score_elevation(orbit, masks, distances, best)}
     pitch = 0.65
     hull = carve(orbit, distances, best, pitch, range(orbit.directions), tolerate_one=True)
     smoothed = ndi.gaussian_filter(hull, 0.95)

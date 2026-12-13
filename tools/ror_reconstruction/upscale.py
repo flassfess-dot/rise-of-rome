@@ -56,14 +56,19 @@ class ESRGAN(nn.Module):
         return self.conv_last(F.leaky_relu(self.conv_hr(x), 0.2))
 
 
-@torch.inference_mode()
-def upscale_views(weights: Path, source: Path, output: Path, count: int):
+def load_upscaler(weights: Path):
     with weights.open("rb") as file:
         if hashlib.file_digest(file, "sha256").hexdigest() != WEIGHTS_SHA256:
             raise ValueError("Expected the original RealESRGAN_x4plus.pth checkpoint.")
     model = ESRGAN()
     model.load_state_dict(torch.load(weights, map_location="cpu", weights_only=True)["params_ema"])
-    model.eval().to("cuda")
+    return model.eval().to("cuda")
+
+
+@torch.inference_mode()
+def upscale_views(weights: Path, source: Path, output: Path, count: int, *, model=None):
+    if model is None:
+        model = load_upscaler(weights)
     output.mkdir()
     for i in range(count):
         with Image.open(frame_path(source, i)) as image:

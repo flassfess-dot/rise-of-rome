@@ -2,7 +2,6 @@
 import argparse
 from dataclasses import asdict
 import hashlib
-from io import BytesIO
 import json
 from pathlib import Path
 import subprocess
@@ -37,11 +36,10 @@ def main():
             parser.error(f"Missing input: {path}")
 
     import torch
-    import trimesh
     from quality import compare_renders
     from shape import reconstruct_shape
     from sprites import extract_views
-    from texture import bake
+    from texture import bake, verify_glb
     from upscale import WEIGHTS_SHA256, upscale_views
 
     if not torch.cuda.is_available():
@@ -61,14 +59,7 @@ def main():
         print(f"Baking the texture at {elevation} degrees of elevation", flush=True)
         bake(orbit, elevation, upscaled, verts, faces, args.texture_size, output)
 
-        # Re-open the serialized GLB, including its material, before publishing the run.
-        scene = trimesh.load(BytesIO((output / "model.glb").read_bytes()), file_type="glb",
-                             force="scene", process=False)
-        mesh, = scene.geometry.values()
-        image = getattr(mesh.visual.material, "baseColorTexture", None)
-        if (len(mesh.faces) != len(faces) or mesh.visual.uv is None
-                or image is None or image.size != (args.texture_size, args.texture_size)):
-            raise ValueError("GLB geometry, UVs or embedded colour texture did not round-trip.")
+        mesh = verify_glb((output / "model.glb").read_bytes(), len(faces), args.texture_size)
         with (args.assets / orbit.sheet).open("rb") as stream:
             sheet_hash = hashlib.file_digest(stream, "sha256").hexdigest()
         report = {"preset": asdict(orbit), "phase": args.phase, "sheet_sha256": sheet_hash,
