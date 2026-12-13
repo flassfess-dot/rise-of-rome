@@ -1,0 +1,57 @@
+{
+  "bind_phase": 0,
+  "reference_walk_glb_sha256": "87c86f1c11f60c24224182afcd6c4195ac10ec51af91c2362654dbf9f6f6b246",
+  "geometry": {
+    "meshes": 1,
+    "bones": 25,
+    "triangles": 36000,
+    "max_joint_influences": 4,
+    "colour_atlases": 1,
+    "atlas_size": [
+      1024,
+      1024
+    ],
+    "texture_source_frames": 1440
+  },
+  "walk": {
+    "phases": 45,
+    "frame_ms": 15,
+    "cycle_seconds": 0.675,
+    "closing_key": 45,
+    "interpolation": "LINEAR"
+  },
+  "comparison": {
+    "paired_key_renders": 1440,
+    "mean_pair_iou": 0.9747018223430672,
+    "min_pair_iou": 0.9550486618004866,
+    "worst_phase_source_view": [
+      23,
+      22
+    ],
+    "mesh_sequence_game_iou": 0.9551085801118439,
+    "skin_game_iou": 0.9450934689287828,
+    "opaque_rgb_mae_0_to_255": 11.950852354649047,
+    "stance_sole_height_mae_mm": 2.827675857891639,
+    "stance_sole_center_xy_mae_mm": 8.011705510876821,
+    "seam_last_to_first_change": {
+      "mesh_sequence": 0.04479948861063082,
+      "skin": 0.045392484436355754
+    },
+    "source_bytes": 86354552,
+    "skin_bytes": 2411912,
+    "clipped_key_views": 0
+  },
+  "blender": "4.5.9 LTS",
+  "gpu": "NVIDIA GeForce RTX 3080 Ti",
+  "glb_sha256": "07f14626971e8f58ff4749795dc954e1bd78f7bc9b806a6d6bec4ca84ebc9009",
+  "movie": {
+    "fps": 60,
+    "size": [
+      1920,
+      1080
+    ],
+    "seconds": 24.3,
+    "frames": 1458,
+    "mp4_sha256": "145f98ff4faccee4fa2f7147b8782931d57412ef57fb454042e94720643f531e"
+  }
+}

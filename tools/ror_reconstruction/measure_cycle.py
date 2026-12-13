@@ -12,7 +12,7 @@ def iou(a, b):
     return np.count_nonzero(a & b, axis=(-1, -2)) / np.count_nonzero(a | b, axis=(-1, -2))
 
 
-def measure(cycle, rendered):
+def measure(cycle, rendered, destination=None):
     setup = json.loads((cycle / "cycle-input.json").read_text(encoding="utf-8"))["preset"]
     camera = json.loads((rendered / "render.json").read_text(encoding="utf-8"))
     n, directions = camera["frames"], camera["directions"]
@@ -67,9 +67,10 @@ def measure(cycle, rendered):
               "adjacent_mean_change": dict(zip(("source", "model"), np.mean(transitions, axis=0).tolist())),
               "adjacent_change_range": [[min(series), max(series)] for series in zip(*transitions)],
               "ground_contact_height_range_m": [float(ground.min()), float(ground.max())]}
-    (cycle / "quality.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    (destination or cycle / "quality.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print(f"{scores.size} comparisons; mean fixed-camera IoU {scores.mean():.5f}; "
           f"last/first change: source {seam[0]:.5f}, mesh {seam[1]:.5f}; {clipped} clipped renders")
+    return report
 
 
 def main():

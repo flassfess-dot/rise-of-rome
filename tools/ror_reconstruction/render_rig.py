@@ -1,0 +1,143 @@
+"""Open a standard skinned GLB in Blender and render against the existing walk cameras."""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import struct
+import sys
+from tempfile import TemporaryDirectory
+
+import bpy
+import numpy as np
+from mathutils import Vector
+
+sys.path.insert(0,str(Path(__file__).resolve().parent))
+from render_cycle import coordinates, feet, game_camera, set_time
+
+
+def open_rig(binary, fps, base=1):
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scene = bpy.context.scene
+    scene.render.fps, scene.render.fps_base = fps,base
+    bpy.ops.import_scene.gltf(filepath=str(binary),bone_heuristic="BLENDER",disable_bone_shape=True)
+    arm, = [o for o in scene.objects if o.type=="ARMATURE"]
+    mesh, = [o for o in scene.objects if o.type=="MESH"]
+    if mesh.data.shape_keys or not any(m.type=="ARMATURE" and m.object==arm for m in mesh.modifiers):
+        raise ValueError("The mesh must be deformed by its armature")
+    if len(arm.data.bones)!=25 or "Walk" not in bpy.data.actions:
+        raise ValueError("Unexpected armature or missing animation")
+    material, = mesh.data.materials
+    texture, = [n for n in material.node_tree.nodes if n.type=="TEX_IMAGE"]
+    if not texture.image.packed_file:
+        raise ValueError("The GLB does not contain its colour atlas")
+    material.node_tree.nodes.active=texture
+    # glTF stores joint transforms; preserve the measured lengths for editing and overlays.
+    with binary.open("rb") as stream:
+        length=struct.unpack("<4s4I",stream.read(20))[3]
+        nodes=json.loads(stream.read(length))["nodes"]
+    bpy.context.view_layer.objects.active=arm
+    bpy.ops.object.mode_set(mode="EDIT")
+    for node in nodes:
+        if "length_m" in node.get("extras",{}):
+            arm.data.edit_bones[node["name"]].length=node["extras"]["length_m"]
+    bpy.ops.object.mode_set(mode="OBJECT")
+    return scene,mesh,arm
+
+
+def save_editable(binary, dest, n, dt):
+    from fractions import Fraction
+    rate=Fraction(1000/dt).limit_denominator(1001)
+    # The Blender 4.5 glTF importer multiplies fps by fps_base when placing keys.
+    scene,mesh,arm=open_rig(binary,rate.numerator,1/rate.denominator)
+    scene.render.fps_base=rate.denominator
+    if not np.allclose(bpy.data.actions["Walk"].frame_range, [0,n], atol=.02):
+        raise ValueError("Unexpected key times after importing on the editing timeline")
+    scene.frame_start,scene.frame_end=0,n-1
+    scene.frame_set(0)
+    arm.data.display_type="STICK"
+    arm.show_in_front=True
+    scene.sync_mode="FRAME_DROP"
+    bpy.ops.object.select_all(action="DESELECT")
+    arm.select_set(True)
+    bpy.context.view_layer.objects.active=arm
+    for area in bpy.context.screen.areas:
+        if area.type=="VIEW_3D":
+            space=area.spaces.active
+            space.shading.color_type="TEXTURE"
+            space.overlay.show_floor=False
+            space.region_3d.view_distance=3.0
+            space.region_3d.view_location=(0,0,.87)
+            space.region_3d.view_rotation=Vector((-1,1,-.60)).to_track_quat("-Z","Y")
+    bpy.context.preferences.filepaths.save_version=0
+    bpy.ops.wm.save_as_mainfile(filepath=str(dest))
+
+
+def render(cycle, binary, dest, probe):
+    prior=json.loads((cycle/"rendered"/"render.json").read_text(encoding="utf-8"))
+    cfg=json.loads((cycle/"cycle-input.json").read_text(encoding="utf-8"))["preset"]
+    n,dirs,dt=prior["frames"],prior["directions"],prior["frame_ms"]
+    scene,mesh,arm=open_rig(binary,1000)
+    def points(ms):
+        set_time(scene,ms)
+        graph=bpy.context.evaluated_depsgraph_get()
+        return coordinates(mesh.evaluated_get(graph))
+    first=points(0)
+    if np.max(np.abs(points(n*dt+.01)-first))>.0001:
+        raise ValueError("The skeletal motion does not close at the end of the clip")
+    if np.max(np.abs(points(n//2*dt)-first))<.2:
+        raise ValueError("The skinned mesh is not walking")
+    _, take=game_camera(scene,Vector(prior["center_m"]),prior["character_height_m"],prior["elevation"],
+                        (prior["width"],prior["height"]),prior["ortho_scale_m"])
+    phases=range(n) if not probe else (0,5,11,17,22,29,34,40,44)
+    angles=range(dirs) if not probe else [(cfg["front_index"]+i*dirs//8)%dirs for i in range(8)]
+    contact=[]
+    bones=[]
+    for phase in phases:
+        posed=points(phase*dt)
+        contact.append(feet(posed,prior["character_height_m"]))
+        bones.append([[list(arm.matrix_world@b.head),list(arm.matrix_world@b.tail)] for b in arm.pose.bones])
+        folder=dest/f"{phase:02}"
+        folder.mkdir()
+        for i in angles:
+            take((i-cfg["front_index"])*360/dirs,folder/f"{i:02}.png")
+    if not probe:
+        folder=dest/"orbit"
+        folder.mkdir()
+        for f in range(prior["orbit_frames"]):
+            t=(f*n*prior["orbit_cycles"]/prior["orbit_frames"]) % n
+            set_time(scene,t*dt)
+            take(360*f/prior["orbit_frames"],folder/f"{f:04}.png")
+    report={**prior,"model_sha256":hashlib.sha256(binary.read_bytes()).hexdigest(),"feet_m":contact,
+            "blender":bpy.app.version_string,"bones":len(arm.data.bones),"bone_names":[b.name for b in arm.pose.bones],"bone_segments_m":bones,
+            "meshes":1,"sampled_phases":list(phases)}
+    (dest/"render.json").write_text(json.dumps(report,indent=2)+"\n",encoding="utf-8")
+
+
+def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("cycle",type=Path)
+    parser.add_argument("rig",type=Path)
+    parser.add_argument("--out",type=Path)
+    parser.add_argument("--probe",action="store_true")
+    args=parser.parse_args(sys.argv[sys.argv.index("--")+1:])
+    binary=(args.rig/"villager-rig.glb").resolve()
+    target=(args.out or args.rig/"rendered").resolve()
+    if target.exists():
+        raise FileExistsError(f"Choose a fresh render destination: {target}")
+    target.parent.mkdir(exist_ok=True,parents=True)
+    with TemporaryDirectory(dir=target.parent,prefix=".rig-render-") as tmp:
+        tmp=Path(tmp)
+        stage=tmp/"images"
+        stage.mkdir()
+        render(args.cycle.resolve(),binary,stage,args.probe)
+        if not args.probe:
+            info=json.loads((stage/"render.json").read_text(encoding="utf-8"))
+            blend=tmp/"villager-rig.blend"
+            save_editable(binary,blend,info["frames"],info["frame_ms"])
+            blend.replace(args.rig.resolve()/blend.name)
+        stage.rename(target)
+    print(target,flush=True)
+
+
+if __name__=="__main__":
+    main()

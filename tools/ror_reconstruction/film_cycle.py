@@ -84,7 +84,7 @@ def floor_marks(image, project, travel, ground):
             if fade <= 0:
                 continue
             u, v = project(x, y, ground)
-            if not (32 < u < SIZE[0] - 32 and 134 < v < 752):
+            if not (32 < u < image.width - 32 and 134 < v < image.height - 58):
                 continue
             fade *= min(1, max(0, (v - 330) / 250))
             base = image.getpixel((round(u), round(v)))

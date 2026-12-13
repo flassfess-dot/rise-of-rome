@@ -10,7 +10,7 @@ import xatlas
 from orbit import frame_path
 
 
-def surface_samples(uv, faces, positions, normals, size):
+def atlas_lookup(uv, faces, size):
     plane = (uv * np.float32([size - 1, 1 - size]) + [0, size - 1]).astype(np.float32)
     triangles = plane[faces]
     ids = Image.new("I", (size, size), 0)
@@ -32,7 +32,11 @@ def surface_samples(uv, faces, positions, normals, size):
     wa, wb = cross(delta, b) / denominator, cross(a, delta) / denominator
     weights = np.clip(np.stack((1 - wa - wb, wa, wb), axis=1), 0, 1).astype(np.float32)
     weights /= np.maximum(weights.sum(axis=1, keepdims=True), 1e-8)
-    indices = faces[selected]
+    return y, x, faces[selected], weights
+
+
+def surface_samples(uv, faces, positions, normals, size):
+    y, x, indices, weights = atlas_lookup(uv, faces, size)
     points = (positions[indices] * weights[:, :, None]).sum(axis=1)
     normal = (normals[indices] * weights[:, :, None]).sum(axis=1)
     normal /= np.maximum(np.linalg.norm(normal, axis=1, keepdims=True), 1e-8)

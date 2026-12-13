@@ -43,6 +43,44 @@ def feet(points, height):
     return contacts
 
 
+def game_camera(scene, center, height, elevation_degrees, resolution, ortho_scale=None):
+    lens = bpy.data.cameras.new("Game orthographic camera")
+    lens.type = "ORTHO"
+    lens.ortho_scale = height * 1.16 if ortho_scale is None else ortho_scale
+    camera = bpy.data.objects.new("Camera", lens)
+    scene.collection.objects.link(camera)
+    scene.camera = camera
+    scene.render.engine = "BLENDER_WORKBENCH"
+    shading = scene.display.shading
+    shading.light = "STUDIO"
+    shading.studio_light = "paint.sl"
+    shading.color_type = "TEXTURE"
+    shading.show_shadows = False
+    shading.show_cavity = False
+    shading.show_specular_highlight = False
+    scene.display.render_aa = "8"
+    width, length = resolution
+    scene.render.resolution_x, scene.render.resolution_y = width, length
+    scene.render.resolution_percentage = 100
+    scene.render.image_settings.file_format = "PNG"
+    scene.render.image_settings.color_mode = "RGBA"
+    scene.render.film_transparent = True
+    scene.view_settings.view_transform = "AgX"
+    scene.view_settings.exposure = 1.3
+    elevation = math.radians(elevation_degrees)
+
+    def render(yaw_deg, path):
+        yaw = math.radians(yaw_deg)
+        vector = Vector((math.sin(yaw) * math.cos(elevation),
+                         -math.cos(yaw) * math.cos(elevation), math.sin(elevation)))
+        camera.location = center + vector * height * 3.2
+        camera.rotation_euler = (center - camera.location).to_track_quat("-Z", "Y").to_euler()
+        scene.render.filepath = str(path)
+        bpy.ops.render.render(write_still=True)
+
+    return lens, render
+
+
 def render_clip(cycle, output):
     info = json.loads((cycle / "cycle.json").read_text(encoding="utf-8"))
     config = json.loads((cycle / "cycle-input.json").read_text(encoding="utf-8"))["preset"]
@@ -76,39 +114,8 @@ def render_clip(cycle, output):
     bounds = coordinates(objects[0])[:, 2]
     height = float(bounds.max() - bounds.min())
     center = Vector((0, 0, float((bounds.max() + bounds.min()) * 0.5)))
-    lens = bpy.data.cameras.new("Game orthographic camera")
-    lens.type = "ORTHO"
-    lens.ortho_scale = height * 1.16
-    camera = bpy.data.objects.new("Camera", lens)
-    scene.collection.objects.link(camera)
-    scene.camera = camera
-    scene.render.engine = "BLENDER_WORKBENCH"
-    shading = scene.display.shading
-    shading.light = "STUDIO"
-    shading.studio_light = "paint.sl"
-    shading.color_type = "TEXTURE"
-    shading.show_shadows = False
-    shading.show_cavity = False
-    shading.show_specular_highlight = False
-    scene.display.render_aa = "8"
     width, length = 480, 704
-    scene.render.resolution_x, scene.render.resolution_y = width, length
-    scene.render.resolution_percentage = 100
-    scene.render.image_settings.file_format = "PNG"
-    scene.render.image_settings.color_mode = "RGBA"
-    scene.render.film_transparent = True
-    scene.view_settings.view_transform = "AgX"
-    scene.view_settings.exposure = 1.3
-    elevation = math.radians(info["elevation"])
-
-    def render(yaw_deg, path):
-        yaw = math.radians(yaw_deg)
-        vector = Vector((math.sin(yaw) * math.cos(elevation),
-                         -math.cos(yaw) * math.cos(elevation), math.sin(elevation)))
-        camera.location = center + vector * height * 3.2
-        camera.rotation_euler = (center - camera.location).to_track_quat("-Z", "Y").to_euler()
-        scene.render.filepath = str(path)
-        bpy.ops.render.render(write_still=True)
+    lens, render = game_camera(scene, center, height, info["elevation"], (width, length))
 
     orbit_frames_by_phase = [[] for _ in range(count)]
     for frame in range(orbit_frames):
