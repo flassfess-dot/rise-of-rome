@@ -57,6 +57,9 @@ extern "C" __global__ void contour(const P* uv,const int* edges,const float* cam
     float nx=copysignf(1.f,first)*e.y/len,ny=-copysignf(1.f,first)*e.x/len;
     int samples=min(128,(int)ceilf(len*1.35f));
     float l=0.f,r=0.f;
+    float robust=fminf(1.f,fmaxf(0.f,fine-2.f));
+    float sharpen=fminf(1.f,fmaxf(0.f,fine-1.f));
+    fine=fminf(1.f,fine);
     for(int k=0;k<samples;k++) {
         float t=(k+.5f)/samples;
         P p=a+e*t;
@@ -70,7 +73,7 @@ extern "C" __global__ void contour(const P* uv,const int* edges,const float* cam
         const float* q=sdf+y*s+x;
         float delta=((1-h)*q[0]+h*q[1])*(1-v)+v*((1-h)*q[s]+h*q[s+1]);
         float weight=fmaxf(-limit,fminf(limit,delta))*len/samples;
-        weight*=1.f-.86f*fine;
+        weight*=(1.f-.86f*fine)*(1.f-.90f*sharpen);
         l+=weight*(1-t);r+=weight*t;
     }
     // A resampled distance field rounds off sharp corners. Once the gross
@@ -90,16 +93,34 @@ extern "C" __global__ void contour(const P* uv,const int* edges,const float* cam
             int id=y*s+x;
             bool target=sdf[id]<0.f;
             bool visible=zbuf[id]!=0;
-            if(visible==target && fabsf(m)>.065f)continue;
+            float margin=.065f-.05f*sharpen-.012f*robust;
+            if(visible==target && fabsf(m)>margin)continue;
             float t=fmaxf(0.f,fminf(1.f,along/len));
             P p=a+e*t;
             if(p.x<2.f||p.y<2.f||p.x>=s-3.f||p.y>=s-3.f)continue;
             int outside=int(p.y+.5f+1.f*ny)*s+int(p.x+.5f+1.f*nx);
-            if(zbuf[outside])continue;
-            if(visible && __uint_as_float(zbuf[id])>p.z+2051.f)continue;
+            float gate=1.f;
+            if(zbuf[outside]){
+                if(sharpen<=0.f)continue;
+                int next=int(p.y+.5f+1.6f*ny)*s+int(p.x+.5f+1.6f*nx);
+                if(zbuf[next]&&visible)continue;
+                gate*=sharpen*.55f;
+            }
+            if(visible && __uint_as_float(zbuf[id])>p.z+2051.f){
+                if(sharpen<=0.f||__uint_as_float(zbuf[id])>p.z+2054.f)continue;
+                gate*=sharpen*.55f;
+            }
             if((m>.015f && visible)||(m<-.015f&&!visible))continue;
-            float err=target? -fmaxf(0.f,m+.065f):fmaxf(0.f,.065f-m);
-            float push=fine*w*err*2.7f/(.35f+fabsf(m));
+            float err=target? -fmaxf(0.f,m+margin):fmaxf(0.f,margin-m);
+            float push=fine*w*err*2.7f*gate/(.35f-.30f*sharpen+fabsf(m));
+            // In the final pass discount the persistent outliers that would
+            // otherwise displace many already correct pixels. The evaluation
+            // still counts every missed and every extraneous pixel.
+            if(robust>0.f){
+                float scale=.115f-.085f*robust;
+                float nearby=2.f*scale/(scale+fabsf(m));
+                push*=1.f+robust*(nearby-1.f);
+            }
             l+=push*(1-t);r+=push*t;
         }
     }
@@ -203,4 +224,33 @@ extern "C" __global__ void crossings(const P* xyz,const int* faces,const int* he
             }
         }
     }
+}
+
+// Exact distance to the opposite class inside a radius of eight. At larger
+// distances the optimisation force has already reached its upper bound.
+extern "C" __global__ void distance_rows(const int* mask,int* rows,int s) {
+    int i=blockDim.x*blockIdx.x+threadIdx.x;
+    if(i>=s*s)return;
+    const int j=i+blockIdx.y*s*s;
+    int x=i%s;
+    int off=8,on=8;
+    for(int k=-min(x,7);k<=min(s-1-x,7);++k) {
+        if(mask[j+k]>127)on=min(on,abs(k));
+        else off=min(off,abs(k));
+    }
+    rows[j]=off*256+on;
+}
+extern "C" __global__ void distance_cols(const int* rows,float* dest,int s) {
+    int i=blockDim.x*blockIdx.x+threadIdx.x;
+    if(i>=s*s)return;
+    const int j=i+blockIdx.y*s*s;
+    int y=i/s;
+    bool inside=(rows[j]&255)==0;
+    int best=64;
+    for(int k=-min(y,7);k<=min(s-1-y,7);++k) {
+        int val=rows[j+k*s];
+        int dx=inside?val>>8:val&255;
+        best=min(best,k*k+dx*dx);
+    }
+    dest[j]=(inside?-1.f:1.f)*(sqrtf((float)best)-.5f);
 }

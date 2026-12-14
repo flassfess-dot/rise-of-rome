@@ -42,7 +42,7 @@ class Kernels:
         self.module=ptr()
         self.check(self.driver.cuModuleLoadData(ct.byref(self.module),buf))
         self.functions={}
-        for name in ("project","depth","contour","atlas_coords","index_faces","crossings"):
+        for name in ("project","depth","contour","atlas_coords","index_faces","crossings","distance_rows","distance_cols"):
             func=ptr()
             self.check(self.driver.cuModuleGetFunction(ct.byref(func),self.module,name.encode()))
             self.functions[name]=func
@@ -92,6 +92,16 @@ def signed_distance(alpha):
     return np.where(mask,.5-inside,outside-.5).astype(np.float32)
 
 
+def distance_images(k,alpha,dest):
+    views,s,h=alpha.shape
+    if h!=s or dest.shape!=alpha.shape or dest.dtype!=torch.float32:
+        raise ValueError("Invalid distance image dimensions")
+    src=gpu(alpha,torch.int32)
+    rows=torch.empty_like(src)
+    k.call("distance_rows",s*s,views,1,src,rows,s)
+    k.call("distance_cols",s*s,views,1,rows,dest,s)
+
+
 class Silhouettes:
     def __init__(self,seq,angle,mesh,views=tuple(range(32))):
         self.k=Kernels()
@@ -104,7 +114,8 @@ class Silhouettes:
         self.cams=gpu(np.stack([np.column_stack([o.basis(d,angle),[*o.anchor,0]]) for d in views]))
         self.sdf=torch.empty((seq.period,self.views,self.s,self.s),device='cuda')
         for p in range(seq.period):
-            self.sdf[p]=gpu(np.stack([signed_distance(np.asarray(seq.frame(d,p).getchannel("A"))) for d in views]))
+            images=np.stack([np.asarray(seq.frame(d,p).getchannel("A")) for d in views])
+            distance_images(self.k,images,self.sdf[p])
 
     @torch.no_grad()
     def forces(self,xyz,limit=5.,indices=None,fine=0.):

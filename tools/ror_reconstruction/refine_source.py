@@ -58,6 +58,40 @@ def split_blocks(delta, frames, views=32, skip=None):
     return np.asarray(result, dtype=int), bounds
 
 
+def temporal_drift(alpha,default):
+    """Test a running render clock that was not reset between camera blocks.
+
+    A sample advance inside each block need not divide the orbit. Require two
+    independent signals before deviating from the standard closed-orbit fit.
+    """
+    views,period,h,w=alpha.shape
+    if views!=32 or period<8:
+        return default
+    centered=alpha.astype(np.float32)
+    centered-=centered.mean(1,keepdims=True)
+    centered=centered.reshape(views,period,-1)
+    # First 31 pairs in file order. The sheet ends after the final camera.
+    lags=np.arange(-period//2,period-period//2)
+    a=np.arange(period)
+    scores=[]
+    for first,second in zip(centered[:-1],centered[1:]):
+        matrix=first@second.T
+        scores.append(matrix[a,(a+lags[:,None])%period].sum(1))
+    winners=lags[np.argmax(scores,axis=1)]
+    shift=int(np.median(winners))
+    if shift==default or np.count_nonzero(winners==shift)<24:
+        return default
+    # The extent of a vertical column must agree in opposite orthographic
+    # projections after reflecting the horizontal axis about the anchor.
+    occupied=alpha.max(axis=2).astype(np.float32)
+    def discrepancy(offset):
+        mirrored=np.roll(occupied[16:,:,::-1],-16*offset,axis=1)
+        return float(np.abs(occupied[:16]-mirrored).sum())
+    if discrepancy(shift)<.78*discrepancy(default):
+        return shift
+    return default
+
+
 class Registered(Sequence):
     def __init__(self, unit):
         super().__init__(unit)
@@ -67,6 +101,13 @@ class Registered(Sequence):
         self.bounds = list(range(0, self.raw_count+1, unit.frames))
         if self.extra:
             self._include_surplus()
+        if unit.name=="elephant" and self.period==60:
+            # This sheet includes a repeated near-stationary sample at a
+            # different index in every direction. Keep every original sample.
+            alpha=np.stack([np.asarray(self.frame(d,(p-d*self.shift)%self.period)
+                                       .getchannel("A").resize((72,72),Image.Resampling.BOX))
+                            for d in range(32) for p in range(self.period)])
+            self.shift=temporal_drift(alpha.reshape(32,self.period,72,72),self.shift)
         grid = (np.arange(self.period)[None, :] + np.arange(32)[:, None]*self.shift) % self.period
         self.index = np.take_along_axis(self.mapping, grid, axis=1)
         if len(np.unique(self.index)) != self.index.size:
@@ -156,12 +197,26 @@ def heldout(seq, lib, step, angle):
 
 
 if __name__ == "__main__":
+    import argparse
     from night_worker import throttle
     from night_hull import native
+    parser=argparse.ArgumentParser()
+    parser.add_argument("--drift",action="store_true",help="Compare the old and new elephant clocks")
+    args=parser.parse_args()
     throttle(2)
     ROOT.mkdir(exist_ok=True,parents=True)
     lib = native(ROOT)
     units = discover(ASSETS)
+    if args.drift:
+        seq=PixelCentre(units["elephant"])
+        aligned=seq.shift
+        result=dict(mapping=seq.manifest(),step=1.95,angle=30.)
+        for shift in (0,aligned):
+            seq.shift=shift
+            result[str(shift)]=heldout(seq,lib,result["step"],result["angle"])
+            print("elephant",shift,result[str(shift)]["mean"],flush=True)
+        save(ROOT/"elephant-clock.json",result)
+        raise SystemExit(0)
     for name in ("shortsword","elephant_archer"):
         prev = OUTPUT/"runs"/name
         old = prev/json.loads((prev/"latest.json").read_bytes())["run"]

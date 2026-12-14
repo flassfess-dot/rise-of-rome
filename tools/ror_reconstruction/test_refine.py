@@ -8,16 +8,30 @@ from PIL import Image
 import torch
 import trimesh
 
-from refine_source import split_blocks, PixelCentre
+from refine_source import split_blocks, PixelCentre, temporal_drift
 from refine_shape import reduce_closed, ROOT
 from refine_legs import leg_transforms, skin_points
 from refine_wheels import periodic
 from refine_horse import transforms,team_tracks
-from refine_contours import Kernels, gpu, edge_faces
+from refine_contours import Kernels, gpu, edge_faces, distance_images, signed_distance
 from refine_contact import Contact, detect
 from refine_detail import thin_region
 from refine_color import refine, sample_indices
 from refine_tune import quaternion_step
+from refine_subframe import subposes, affine, repair
+from refine_team import fix_platform, Clearance
+from refine_fit import Skin
+
+
+def toy_skin():
+    from scipy.spatial.transform import Rotation
+    rotation=Rotation.from_euler("z",[170.,-170.],degrees=True).as_matrix()
+    world=np.repeat(rotation[:,None],2,axis=1)
+    joints=np.array([[0.,0.,0.],[2.,0.,0.]])
+    pos=np.einsum("tij,kj->tki",rotation,joints)
+    ids=np.tile([0,1,0,0],(4,1))
+    w=np.tile([.7,.3,0.,0.],(4,1))
+    return Skin(["Root","Child"],[-1,0],joints,joints+1,ids,w,world,pos)
 
 
 class RegistrationTests(unittest.TestCase):
@@ -39,11 +53,27 @@ class RegistrationTests(unittest.TestCase):
             split_blocks([0]*31,1)
 
     def test_specific_family_dispatch(self):
-        for name,script in [("bowman","thin"),("chariot","wheels"),("cavalry","tune"),("shortsword","tune")]:
+        for name,script in [("bowman","thin"),("improved_bowman","thin"),
+                            ("composite_bowman","thin"),("chariot","wheels"),
+                            ("scythed_chariot","wheels"),("cavalry","tune"),("shortsword","tune")]:
             cmd=worker_command(Path("scripts"),"example",name,243)
             self.assertEqual(Path(cmd[2]).name,"refine_"+script+".py")
             self.assertEqual(cmd[cmd.index("--steps")+1],"243")
-            self.assertEqual("--horse" in cmd,name in {"chariot","cavalry"})
+            self.assertEqual("--horse" in cmd,name in {"chariot","cavalry","scythed_chariot"})
+            self.assertEqual("--separate" in cmd,name=="scythed_chariot")
+
+    def test_drift_that_does_not_close_after_32_views(self):
+        # A rolling sequence with a deliberate one-sample drift per view.
+        base=np.zeros((60,8,7),dtype=np.uint8)
+        base[:,2:6,:]=np.random.default_rng(42).integers(0,255,(60,4,7))
+        base=np.maximum(base,base[:,:,::-1])
+        seq=np.stack([np.roll(base,-d,axis=0) for d in range(32)])
+        self.assertEqual(temporal_drift(seq,0),-1)
+        self.assertEqual(temporal_drift(np.repeat(base[None],32,axis=0),0),0)
+        # Within each half the drift is clear, but the opposing views show
+        # identical frames. Reject the correction in that case.
+        seq[16:]=seq[:16]
+        self.assertEqual(temporal_drift(seq,0),0)
 
     def test_subsampling_above_float_precision(self):
         for n in [16777220,33554432,33554436]:
@@ -106,6 +136,32 @@ class GeometryTests(unittest.TestCase):
         self.assertEqual(len(np.unique(team[0,:,-1],axis=0)),8)
         np.testing.assert_array_equal(np.diff(team,axis=2)[:,:4],np.diff(tracks,axis=2))
 
+    def test_parent_space_short_arc_and_loop(self):
+        skin=toy_skin()
+        r,p=subposes(skin,4)
+        np.testing.assert_allclose(r[::4],skin.world,atol=1.e-10)
+        np.testing.assert_allclose(p[::4],skin.pos,atol=1.e-10)
+        np.testing.assert_allclose(np.linalg.norm(p[:,1]-p[:,0],axis=1),2.)
+        np.testing.assert_allclose(p[[2,6],1],np.tile([-2.,0.,0.],(2,1)),atol=1.e-10)
+        np.testing.assert_allclose(r[:,0],r[:,1],atol=1.e-10)
+
+    def test_platform_is_rigid_below_driver(self):
+        skin=toy_skin()
+        skin.names.append("Detail.Frame")
+        fix_platform(skin,np.arange(3),np.array([60.,117.,150.]))
+        np.testing.assert_allclose(skin.weights.sum(1),1)
+        np.testing.assert_allclose(skin.weights[:,0],[1.,.5,.7,.7])
+        np.testing.assert_array_equal(skin.ids[:,0],[2,2,0,0])
+
+    def test_team_clearance_pushes_in_opposite_directions(self):
+        cost=Clearance([SimpleNamespace(vertices=[0])]*3)
+        p=torch.tensor([[[-1.,-40.,107.],[1.,-40.,107.],[0.,75.,40.]]],requires_grad=True)
+        loss=cost(p)
+        loss.backward()
+        self.assertGreater(float(p.grad[0,0,0]),0.)
+        self.assertLess(float(p.grad[0,1,0]),0.)
+        self.assertEqual(float(cost(p.detach()-.25*p.grad)),0.)
+
     def test_wheel_phase_has_direction(self):
         for spokes in [6,8]:
             theta=np.linspace(0,np.pi,360,endpoint=False)
@@ -128,6 +184,34 @@ class CudaTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.k=Kernels()
+
+    def test_distances_match_scipy(self):
+        alpha=np.zeros((4,65,65),dtype=np.uint8)
+        alpha[0,:20,15:35]=255
+        alpha[1,32,32]=128
+        alpha[2,::2]=255
+        alpha[3]=np.random.default_rng(42).integers(0,256,(65,65))
+        dest=torch.empty(alpha.shape,dtype=torch.float32,device="cuda")
+        distance_images(self.k,alpha,dest)
+        expected=np.clip(np.stack([signed_distance(row) for row in alpha]),-7.5,7.5)
+        np.testing.assert_allclose(dest.cpu().numpy(),expected,atol=1.e-6)
+
+    def test_affine_replay_matches_rig(self):
+        skin=toy_skin()
+        v=np.arange(12).reshape(4,3)/4.
+        matrix=affine(skin).cpu().numpy()
+        replay=np.einsum("tnij,nj->tni",matrix,np.column_stack([v,np.ones(len(v))]))
+        np.testing.assert_allclose(replay[::4],skin.points(v),atol=1.e-6)
+        np.testing.assert_allclose(replay[2],v*[-1.,-1.,1.],atol=1.e-6)
+
+    def test_repair_does_not_change_clean_rig(self):
+        mesh=trimesh.creation.icosphere(subdivisions=0)
+        skin=toy_skin()
+        skin.weights=np.tile(skin.weights,(3,1))
+        skin.ids=np.tile(skin.ids,(3,1))
+        out,counts=repair(mesh,skin,lambda _:None)
+        self.assertEqual(counts,[[0,0,0]])
+        np.testing.assert_array_equal(out.vertices,mesh.vertices)
 
     def test_shared_atlas(self):
         src=np.zeros((16,16,3),np.uint8)

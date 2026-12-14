@@ -35,7 +35,8 @@ def build(versions):
                       samples=r["samples"],peak_pairs=r["max_pairs"],phase=r["peak"],
                       hits=r["hit_samples"],loop=r["loop_error"],topology=r["topology"],
                       keys=r["registration"]["period"]*32,checks=r["checks"],
-                      wheels=load("wheels.json"),detail=load("detail.json"),narrow=load("thin-region.json"))
+                      wheels=load("wheels.json"),detail=load("detail.json"),narrow=load("thin-region.json"),
+                      separation=load("separation.json"),contacts=load("contacts.json"))
             models[key].append(data)
 
     def issue_score(x):
@@ -63,6 +64,10 @@ def build(versions):
         if x["wheels"]:
             z=x["wheels"]
             note=f'Спиц {z["source"]["spokes"]} · оборотов {z["refined"]["turns"]:.3f} · ошибка профиля {z["profile_mae_before"]:.1%} → {z["profile_mae_after"]:.1%}'
+        if x["separation"]:
+            note+=f' · мин. зазор между лошадьми {x["separation"]["min_gap_px"]:.2f} пикс.'
+        if x["contacts"]:
+            note+=f' Замер до правки сетки · максимум {x["contacts"][0][1]} пар на GPU'
         if note:note=f'<div class="note">{note}</div>'
         flag="risk" if x["peak_pairs"] else "pass"
         return f'''<tr class="{"alt" if alternate else "main"}"><td>{name}<small>{tag}</small></td>

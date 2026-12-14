@@ -99,6 +99,9 @@ def export(unit,seq,lib,ang,pose,mesh,skin,prev,dest,tick,samples=4,paint=True):
     refs.mkdir(exist_ok=True)
     for d in range(32):
         seq.frame(d,pose).save(refs/f"{d:02}.png")
+    if paint:
+        import torch
+        torch.cuda.empty_cache()
     tick("Baking and reimporting")
     bake(seq.orbit,ang,refs,mesh.vertices,mesh.faces,1024,dest)
     verify_glb((dest/"model.glb").read_bytes(),len(mesh.faces),1024)
@@ -107,6 +110,7 @@ def export(unit,seq,lib,ang,pose,mesh,skin,prev,dest,tick,samples=4,paint=True):
         from refine_color import tune_atlas
         tick("Refining the shared texture")
         tune_atlas(seq,ang,dest/"walk.glb",dest/"paint.glb",rows=min(seq.period,24))
+        torch.cuda.empty_cache()
         (dest/"walk.glb").replace(dest/"unpainted.glb")
         (dest/"paint.glb").replace(dest/"walk.glb")
     checks=validate(dest/"walk.glb",VALIDATOR,dest/"validation.json")

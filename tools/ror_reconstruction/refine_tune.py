@@ -21,7 +21,7 @@ def quaternion_step(v):
                         f*(x*z-y), f*(y*z+x), 1-f*(x*x+y*y)),dim=-1).reshape(*x.shape,3,3)
 
 
-def optimize(seq,mesh,skin,angle,tick,iterations=160,learn_rest=True,clearance=None):
+def optimize(seq,mesh,skin,angle,tick,iterations=160,learn_rest=True,clearance=None,polish=False,precise=False):
     if iterations<1:raise ValueError("Positive iteration count required")
     model=Silhouettes(seq,angle,mesh)
     contacts=Contact(model)
@@ -51,6 +51,11 @@ def optimize(seq,mesh,skin,angle,tick,iterations=160,learn_rest=True,clearance=N
     if learn_rest:
         variables.append(shape)
         rates.append(.08)
+    if polish:
+        rates=[.022,.0012,.012,.017][:len(variables)]
+    if precise:
+        if not polish:raise ValueError("A precise pass requires a fitted rig")
+        rates=[.008,.00042,.005,.009][:len(variables)]
     opt=torch.optim.Adam([dict(params=[p],lr=rate) for p,rate in zip(variables,rates)])
     history=[]
     best=None
@@ -89,12 +94,24 @@ def optimize(seq,mesh,skin,angle,tick,iterations=160,learn_rest=True,clearance=N
         deficit=(.57*area0-signed).relu()
         return (deficit.square()/scale).sum(),(signed<0).sum()
 
+    if polish:
+        with torch.no_grad():
+            base=evaluate()[0]
+            base_edges=base[:,b]-base[:,a]
+            base_length=base_edges.norm(dim=2)
+            base_normals=torch.linalg.cross(base[:,j]-base[:,i],base[:,k]-base[:,i])
+            base_area=base_normals.norm(dim=2)
+            base_direction=base_normals/base_area.clamp_min(.01)[:,:,None]
+
     for it in range(iterations+1):
         frac=it/iterations
         for g,rate in zip(opt.param_groups,rates):
             g["lr"]=rate*(.055+.945*(1-frac)**1.25)
         xyz,rot,pos,rest,weights,combined=evaluate()
-        gradient,score=model.forces(xyz.detach().contiguous(),limit=6.-4.7*frac,fine=min(1.,max(0.,(frac-.38)*2.5)))
+        pressure=min(1.,max(0.,(frac-.38)*2.5))
+        if polish:pressure=1.6+frac*.4
+        if precise:pressure=2.2+frac*.8
+        gradient,score=model.forces(xyz.detach().contiguous(),limit=1.2 if polish else 6.-4.7*frac,fine=pressure)
         # Penalize distortion relative to the bind surface, with a stiffer barrier
         # at severe collapse or stretch. Rigid motion costs nothing.
         edges=xyz[:,b]-xyz[:,a]
@@ -121,12 +138,29 @@ def optimize(seq,mesh,skin,angle,tick,iterations=160,learn_rest=True,clearance=N
                      .002*shape.square().sum())
         prior=.012*offset.square().sum()+1.1*q.square().sum()
         regularizer=stretch+rigid+temporal+smoothing+prior+skin_reg+barrier
+        if polish:
+            # Stay close to the already verified silhouette and the local
+            # metric of the posed mesh, including its initial bends.
+            diff=xyz-base
+            strain=(distance-base_length).abs()
+            normals=torch.linalg.cross(xyz[:,j]-xyz[:,i],xyz[:,k]-xyz[:,i])
+            signed=(normals*base_direction).sum(-1)
+            deficit=(.63*base_area-signed).relu()
+            barrier=(deficit.square()/base_area.clamp_min(.1)).sum()
+            flipped=(signed<0).sum()
+            motion=diff.roll(-1,0)+diff.roll(1,0)-2*diff
+            regularizer=(.013*strain.square().sum()+.012*(edges-base_edges).square().sum()+
+                         .46*(strain-.16*base_length).relu().square().sum()+
+                         .003*diff.square().sum()+.006*motion.square().sum()+
+                         .13*smoothing+1.6*barrier+.9*t*bind_fold+.4*skin_reg)
+            if precise:
+                regularizer=.50*regularizer+.95*barrier+.45*t*bind_fold
         if clearance is not None:
             regularizer=regularizer+min(1.,.1+2*frac)*clearance(xyz)
-        if frac>=.40:
+        if polish or frac>=.40:
             if it%5==0 or it==iterations:
                 contacts.refresh(xyz.detach().contiguous())
-            regularizer=regularizer+min(1.7,(frac-.4)*4)*contacts.loss(xyz)
+            regularizer=regularizer+(2.5 if polish else min(1.7,(frac-.4)*4))*contacts.loss(xyz)
         if it%10==0 or it==iterations:
             row=dict(iteration=it,peak=contacts.peak,crossings=contacts.total,flips=int(flipped.item()),mean=score.item(),max_stretch=(distance/rest_length).max().item(),
                      smooth=float(temporal.detach()),penalty=float(regularizer.detach()))
@@ -135,7 +169,9 @@ def optimize(seq,mesh,skin,angle,tick,iterations=160,learn_rest=True,clearance=N
             if not np.isfinite(row["penalty"]):
                 raise ValueError("Nonfinite deformation")
             merit=row["mean"]-.000006*row["flips"]-.00012*min(contacts.peak,10)-.00000035*contacts.total
-            if frac<.40:merit-=1.
+            if polish:
+                merit-=.003*(contacts.peak>0)+.00003*contacts.peak
+            elif frac<.40:merit-=1.
             if best is None or merit>best[0]:
                 best=(merit,[x.detach().cpu().double().numpy() for x in (rot,pos,rest,weights)])
         if it==iterations:break

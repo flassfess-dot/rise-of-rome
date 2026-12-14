@@ -83,8 +83,10 @@ def worker_command(src,version,name,steps):
     base=[sys.executable,"-B"]
     args=[name,"--version",version,"--steps",str(steps)]
     if name in {"chariot","chariot_archer","scythed_chariot"}:
-        return base+[str(src/"refine_wheels.py")]+args+["--horse"]
-    if name=="bowman":
+        flags=["--horse"]
+        if name=="scythed_chariot":flags.append("--separate")
+        return base+[str(src/"refine_wheels.py")]+args+flags
+    if name in {"bowman","composite_bowman","improved_bowman"}:
         return base+[str(src/"refine_thin.py")]+args
     flags=["--centred","--export"]
     if name=="cavalry":flags.append("--horse")

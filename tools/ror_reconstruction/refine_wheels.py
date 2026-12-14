@@ -136,7 +136,7 @@ def verify_rotation(seq,folder):
     return observations(Replay())
 
 
-def trial(name,version,horse=False,steps=250):
+def trial(name,version,horse=False,steps=250,separate=False):
     from refine_shape import prepare,clean_surface,ROOT
     from refine_fit import fit
     from refine_tune import optimize
@@ -161,16 +161,38 @@ def trial(name,version,horse=False,steps=250):
         raise ValueError("Unexpected wheel motion")
     def redact(pts):
         return remove_wheels(name,pts)
-    m=clean_surface(lib,seq,bind,ang,step*.60,budget=25500,exclude=redact)
-    targets=[p[~redact(p)] for p in clouds]
+    clearance=None
+    if separate:
+        if name!="scythed_chariot" or not horse:
+            raise ValueError("Only supported for the measured double team")
+        import trimesh
+        from refine_team import carve_team,Clearance
+        parts,targets=carve_team(lib,seq,clouds,bind,ang,tick)
+        m=trimesh.util.concatenate(parts)
+        clearance=Clearance(parts)
+    else:
+        m=clean_surface(lib,seq,bind,ang,step*.60,budget=25500,exclude=redact)
+        targets=[p[~redact(p)] for p in clouds]
     skin=fit(unit,m,targets,bind,tick,horse)
     m,skin=assemble(m,skin,name,metrics,bind)
+    if separate:
+        from refine_team import attach_frame
+        attach_frame(parts,skin)
     tick(("initial",len(m.faces)))
-    m,skin,history=optimize(seq,m,skin,ang,tick,steps)
+    m,skin,history=optimize(seq,m,skin,ang,tick,steps,clearance=clearance)
     np.savez(dest/"surface.npz",v=m.vertices,f=m.faces)
     skin.save(dest/"skin.npz")
     save(dest/"history.json",history)
     export(unit,seq,lib,ang,bind,m,skin,prev,dest,tick)
+    if separate:
+        from refine_team import validate_separation
+        at=0
+        for part in parts:
+            n=len(part.vertices)
+            part.vertices=m.vertices[at:at+n]
+            at+=n
+        gaps=validate_separation(dest,parts,seq.orbit.meters_per_pixel)
+        tick(("Minimum gap",gaps["min_gap_px"]))
     new=verify_rotation(seq,dest)
     old=verify_rotation(seq,prev)
     result=dict(source=metrics,initial=periodic(old),refined=periodic(new),
@@ -191,9 +213,10 @@ if __name__=="__main__":
         os.environ["CUDA_VISIBLE_DEVICES"]=device
     parser=argparse.ArgumentParser()
     parser.add_argument("names",nargs="+",choices=list(AXLES))
+    parser.add_argument("--separate",action="store_true")
     parser.add_argument("--horse",action="store_true")
     parser.add_argument("--version",required=True)
     parser.add_argument("--steps",type=int,default=250)
     args=parser.parse_args()
     for name in args.names:
-        trial(name,args.version,args.horse,args.steps)
+        trial(name,args.version,args.horse,args.steps,args.separate)
