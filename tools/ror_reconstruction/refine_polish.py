@@ -59,6 +59,7 @@ def trial(name,version,parent,steps,review,precise=False,split=0,protect=False,s
         print(name,round(time.monotonic()-start,1),v,flush=True)
     src=output_folder(parent,name)
     dest=output_folder(version,name)
+    if (src/"wheels.json").is_file():raise ValueError("Use refine_carriage.py for rolling assemblies")
     if src==dest or (dest/"report.json").is_file():raise FileExistsError(dest)
     dest.mkdir(exist_ok=True,parents=True)
     unit,seq,lib,clouds,_,ang,step,prev=prepare(name,tick,True)
@@ -108,6 +109,10 @@ def trial(name,version,parent,steps,review,precise=False,split=0,protect=False,s
         if protect:raise ValueError("A protected parent has no folds")
         m,skin,details=finish(m,skin,tick,protected=[basket["palm"]] if basket else [])
         save(dest/"fair.json",details)
+        from refine_hinges import resolve
+        torch.cuda.empty_cache()
+        m,skin,hinges=resolve(m,skin,tick,protected=[basket["palm"]] if basket else [])
+        save(dest/"hinges.json",hinges)
     if protect:
         from refine_rollback import recover
         torch.cuda.empty_cache()

@@ -23,6 +23,9 @@ def verified(folder):
         return (all(sha(folder/f)==data["hashes"][f] for f in ("walk.glb","compare.mp4","scores.json","geometry.json"))
                 and (folder/"worst.png").is_file() and (folder/"old-worst.png").is_file()
                 and (not (folder/"feature.json").is_file() or (folder/"detail.json").is_file())
+                and (not (folder/"axle.json").is_file() or ((folder/"wheels.json").is_file()
+                     and "rolling" in json.loads((folder/"geometry.json").read_bytes())
+                     and (data["name"]!="scythed_chariot" or (folder/"separation.json").is_file())))
                 and data["checks"][0]==0 and data["samples"]==4*data["registration"]["period"])
     except (OSError,ValueError,TypeError,KeyError):
         return False
@@ -96,6 +99,9 @@ def source_cases(version,cases,roster):
 def worker_command(src,version,name,steps,parent=None,folds=False):
     base=[sys.executable,"-B"]
     args=[name,"--version",version,"--steps",str(steps)]
+    if parent and name in {"chariot","chariot_archer","scythed_chariot"}:
+        flags=[] if steps else ["--rim-steps","0"]
+        return base+[str(src/"refine_carriage.py")]+args+["--parent",parent]+flags
     if parent:
         flags=["--folds"] if folds else []
         return base+[str(src/"refine_polish.py")]+args+["--parent",parent,"--export"]+flags

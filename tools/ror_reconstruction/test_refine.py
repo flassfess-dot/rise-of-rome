@@ -152,8 +152,20 @@ class RegistrationTests(unittest.TestCase):
         data=dict(after=dict(view=0),registration=dict(period=45),
                   video=dict(frames=180,starts={"31":135,"0":0,"1":90}))
         self.assertEqual(ranges_for(data,[],True),[(0,90,0),(90,135,1),(135,180,31)])
+        data["video"]["starts"]={31:135,0:0,1:90}
+        self.assertEqual(ranges_for(data,[31,0],False),[(0,90,0),(135,180,31)])
         data["video"]["frames"]-=1
         with self.assertRaises(ValueError):ranges_for(data,[],True)
+
+    def test_custom_comparison_cannot_replace_the_main_review(self):
+        from refine_highlights import reel_name,ranges_for,build
+        with self.assertRaises(ValueError):build(["a/test"],title="wheels",priors=[])
+        with self.assertRaises(ValueError):build(["a/test"],priors=["b/test"])
+        self.assertEqual(reel_name("review",False),"reel_review")
+        self.assertEqual(reel_name(None,True),"issues")
+        with self.assertRaises(ValueError):reel_name("../review",False)
+        data=dict(video=dict(starts={"0":0},frames=45),registration=dict(period=45))
+        with self.assertRaises(ValueError):ranges_for(data,[8],False)
 
     def test_subsampling_above_float_precision(self):
         for n in [16777220,33554432,33554436]:
@@ -369,6 +381,65 @@ class GeometryTests(unittest.TestCase):
         self.assertLess(float(p.grad[0,1,0]),0.)
         self.assertEqual(float(cost(p.detach()-.25*p.grad)),0.)
 
+    def test_carriage_continuation_keeps_wheel_checks(self):
+        for name in ("chariot","chariot_archer","scythed_chariot"):
+            args=worker_command(Path("."),"after",name,125,"before",True)
+            self.assertEqual(Path(args[2]).name,"refine_carriage.py")
+            self.assertEqual(args[args.index("--parent")+1],"before")
+
+    def test_support_protects_real_fragments(self):
+        from refine_rolling import redundant_shell
+        shell=dict(vertices=12,supported=700,background=20,crossings=1600)
+        self.assertFalse(redundant_shell(shell))
+        self.assertFalse(redundant_shell(dict(shell,crossings=0,supported=0)))
+        self.assertTrue(redundant_shell(dict(shell,supported=5)))
+        self.assertTrue(redundant_shell(dict(shell,vertices=4,supported=1,background=62,crossings=0)))
+
+    def test_measured_wheel_holes(self):
+        from refine_rolling_audit import count_openings
+        torus=trimesh.creation.torus(major_radius=4.,minor_radius=.4)
+        self.assertEqual(count_openings(torus.faces),1)
+        self.assertEqual(count_openings(trimesh.creation.icosphere(subdivisions=0).faces),0)
+        with self.assertRaises(ValueError):count_openings(torus.faces[:-1])
+
+    def test_rolling_rigid_transform_and_interpolated_angle(self):
+        from refine_rolling_audit import fit_rotation,rolling_motion
+        from scipy.spatial.transform import Rotation
+        raw=np.random.default_rng(1).normal(size=(32,3))
+        raw-=raw.mean(0)
+        clock=Rotation.from_euler("x",np.linspace(0,360,181),degrees=True).as_matrix()
+        poses=[]
+        for r in clock:
+            rotated=raw@r+[1.,2.,3.]
+            m,error=fit_rotation(raw,rotated-rotated.mean(0))
+            self.assertLess(error,1.e-10)
+            poses.append(m)
+        measured=rolling_motion(np.array(poses))
+        self.assertAlmostEqual(measured["turns"],1.)
+        self.assertLess(measured["max_step_error_deg"],1.e-10)
+        poses[4]=poses[2]
+        self.assertGreater(rolling_motion(np.array(poses))["max_step_error_deg"],3.)
+        changed=raw.copy()
+        changed[0,0]+=.2
+        self.assertGreater(fit_rotation(raw,changed)[1],.1)
+
+    def test_wheel_review_refuses_bad_motion_or_lost_spokes(self):
+        from refine_review import regressions
+        base=dict(reference="same",samples=180,peak_pairs=4,hits=10,total_pairs=32,loop=0.,
+                  topology=dict(boundary_edges=0,edges_over_two_faces=0,**{"rest_area_under_1e-12_m2":0}),
+                  after=dict(mean=.97,worst=.94,bottom=.95,rgb_mae=17.),
+                  wheels=dict(source=dict(spokes=8),refined=dict(spokes=8,turns=1.),profile_mae_after=.06))
+        angle=dict(turns=1.,max_step_error_deg=.0002)
+        check=dict(axis_dot=1.,max_pairs=[1,0,0,0,0,0,0],rigid_error_px=.0001,
+                   openings=[8,8],rotation=[angle,angle])
+        self.assertTrue(regressions(base,base))
+        self.assertFalse(regressions(base,dict(base,rolling=check)))
+        bad=dict(base["topology"],rest_crossing_pairs=1)
+        self.assertTrue(regressions(base,dict(base,rolling=check,topology=bad)))
+        for delta in [dict(axis_dot=-1.),dict(max_pairs=[0,0,1,0,0,0,0]),dict(openings=[8,7]),dict(rigid_error_px=.08),
+                      dict(rotation=[angle,dict(angle,turns=.9)])]:
+            self.assertTrue(regressions(base,dict(base,rolling=dict(check,**delta))))
+
     def test_wheel_phase_has_direction(self):
         for spokes in [6,8]:
             theta=np.linspace(0,np.pi,360,endpoint=False)
@@ -431,6 +502,33 @@ class CudaTests(unittest.TestCase):
         self.assertIs(result,mesh)
         self.assertIs(binding,skin)
         self.assertEqual(info["after"],(0,0))
+
+    def test_hinges_include_rest_keys_and_immutable_wheels(self):
+        from refine_hinges import untangle,resolve
+        mesh=trimesh.creation.icosphere(subdivisions=1)
+        mesh=trimesh.util.concatenate((mesh,mesh.copy().apply_translation([2.4,.05,0.])))
+        n=len(mesh.vertices)
+        joints=np.array([[0.,0.,0.],[2.4,.05,0.]])
+        ids=np.zeros((n,4),int)
+        ids[n//2:,0]=1
+        weights=np.zeros_like(ids,float)
+        weights[:,0]=1.
+        skin=Skin(["Root","Wheel.L"],[-1,0],joints,joints+1,ids,weights,
+                  np.tile(np.eye(3),(6,2,1,1)),np.tile(joints,(6,1,1)))
+        out,_,history=resolve(mesh,skin,lambda _:None)
+        self.assertIs(out,mesh)
+        self.assertEqual(history[0]["after"],(0,0,0))
+        skin.pos[3,1,0]=1.91
+        stages=[]
+        trial,pose,record=untangle(mesh,skin,stages.append,iterations=66,protected=[0])
+        self.assertGreater(record["before"][0],0)
+        self.assertEqual(record["after"],(0,0,0))
+        np.testing.assert_array_equal(mesh.vertices[n//2:],trial.vertices[n//2:])
+        np.testing.assert_array_equal(mesh.vertices[0],trial.vertices[0])
+        np.testing.assert_array_equal(mesh.faces,trial.faces)
+        np.testing.assert_array_equal(skin.pos,pose.pos)
+        np.testing.assert_array_equal(skin.ids,pose.ids)
+        np.testing.assert_allclose(pose.weights.sum(1),1.)
 
     def test_source_disagreement_across_cameras(self):
         cams=np.repeat(np.eye(3,4)[None],32,axis=0)

@@ -23,6 +23,22 @@ def regressions(accepted,candidate):
     if b["rgb_mae"]>a["rgb_mae"]:flags.append("цвет")
     if any(candidate[k]>accepted[k] for k in ["peak_pairs","hits","total_pairs"]):
         flags.append("пересечения")
+    if accepted.get("wheels"):
+        prior=accepted["wheels"]
+        new=candidate.get("wheels")
+        check=candidate.get("rolling")
+        if (not new or new["source"]!=prior["source"] or
+            new["profile_mae_after"]>prior["profile_mae_after"] or
+            new["refined"]["spokes"]!=prior["source"]["spokes"] or
+            abs(new["refined"]["turns"]-1)>.05):flags.append("профиль колёс")
+        if (not check or check["openings"]!=[prior["source"]["spokes"]]*2 or
+            any(check["max_pairs"][1:4]) or check["axis_dot"]<.99999 or
+            check["rigid_error_px"]>.001 or len(check["rotation"])!=2 or
+            any(abs(r["turns"]-1.)>.0001 or r["max_step_error_deg"]>.01 for r in check["rotation"])):
+            flags.append("вращение")
+        if (accepted.get("separation") and (not candidate.get("separation") or not check or
+            (check["min_gap_px"] or 0.)<=0 or check["max_pairs"][4])):
+            flags.append("разделение упряжки")
     if accepted.get("detail"):
         prior=accepted["detail"]
         item=candidate.get("detail")
@@ -41,12 +57,18 @@ def regressions(accepted,candidate):
             flags.append("корзина")
     if candidate["loop"]>1.e-5:flags.append("стык цикла")
     topo=candidate["topology"]
+    if "rest_crossing_pairs" in accepted.get("topology",{}) or "rest_crossing_pairs" in topo:
+        if topo.get("rest_crossing_pairs",float("inf"))>accepted.get("topology",{}).get("rest_crossing_pairs",0):
+            flags.append("пересечения в исходной позе")
     if any(topo.get(k,1) for k in ("boundary_edges","edges_over_two_faces","rest_area_under_1e-12_m2")):
         flags.append("топология")
     return flags
 
 
-def build(versions,candidates=(),batch=None):
+def build(versions,candidates=(),batch=None,snapshot=None):
+    if snapshot is not None and not re.fullmatch(r"[a-z][a-z0-9_]{0,40}",snapshot):
+        raise ValueError("Invalid snapshot name")
+    label="review" if snapshot is None else "review_"+snapshot
     root=ROOT/"experiments"
     units=select(discover(ASSETS),None,None,None)
     wanted={x.name for x in units}
@@ -81,7 +103,7 @@ def build(versions,candidates=(),batch=None):
             geometry=load("geometry.json")
             data.update(reference=hashlib.sha256(json.dumps([r["registration"],r["angle"],r["previous_hash"]],
                                     sort_keys=True).encode()).hexdigest(),
-                        total_pairs=sum(geometry["crossing_pairs"]),carried=geometry.get("carried"),feature=geometry.get("feature"),regressions=[])
+                        total_pairs=sum(geometry["crossing_pairs"]),carried=geometry.get("carried"),feature=geometry.get("feature"),rolling=geometry.get("rolling"),regressions=[])
             if version in candidates and models[key]:
                 data["regressions"]=regressions(models[key][-1],data)
                 if data["regressions"]:
@@ -117,6 +139,12 @@ def build(versions,candidates=(),batch=None):
         if x["wheels"]:
             z=x["wheels"]
             note=f'Спиц {z["source"]["spokes"]} · оборотов {z["refined"]["turns"]:.3f} · ошибка профиля {z["profile_mae_before"]:.1%} → {z["profile_mae_after"]:.1%}'
+        if x["rolling"]:
+            z=x["rolling"]
+            note+=f' · <a href="{base}geometry.json">Окна между спицами {z["openings"][0]} / {z["openings"][1]}</a>'
+            note+=f' · пик контактов колёс с другими частями {max(a[2]+a[3] for a in z["pairs"])}'
+            if z["min_gap_px"] is not None:
+                note+=f' · мин. зазор на четвертях фазы {z["min_gap_px"]:.2f} пикс.'
         if x["separation"]:
             note+=f' · мин. зазор между лошадьми {x["separation"]["min_gap_px"]:.2f} пикс.'
         if x["contacts"]:
@@ -124,6 +152,9 @@ def build(versions,candidates=(),batch=None):
         if x["conflict"] and x["conflict"]["conflict_3"]:
             z=x["conflict"]
             note+=f' <a href="../consistency/{name}.json">Исходник D{z["direction"]:02} · фаза {1+z["phase"]} · расхождение {z["conflict_3"]} / {z["pixels"]} пикс.</a>'
+        bind_count=x["topology"].get("rest_crossing_pairs")
+        if bind_count is not None:
+            note+=f' · В исходной позе пересечений {bind_count}'
         if x["islands"]:
             n=sum(bool(part["removed"]) for part in x["islands"])
             note+=f' <a href="{base}islands.json">Убрано фрагментов · {n} из {len(x["islands"])}</a>'
@@ -153,13 +184,21 @@ def build(versions,candidates=(),batch=None):
     clear=sum(z["peak_pairs"]==0 for z in current)
     pending=sorted(wanted-set(order))
     stamp=datetime.now().isoformat(" ",timespec="minutes")
-    save(root/"review.json",dict(time=stamp,versions=versions,candidates=candidates,mean=mean,over99=passing,clear=clear,
+    save(root/f"{label}.json",dict(time=stamp,versions=versions,candidates=candidates,mean=mean,over99=passing,clear=clear,
                                 pending=pending,variants=dict(models)))
     highlight=""
     if (root/"highlights.mp4").is_file() and (root/"highlights.json").is_file():
         reel=json.loads((root/"highlights.json").read_bytes())
         if sha(root/"highlights.mp4")==reel["sha256"]:
             highlight=f'<p><a href="highlights.mp4">Общий ролик · {reel["frames"]/reel["fps"]:.1f} с</a></p>'
+    for manifest in sorted(root.glob("reel_*.json")):
+        if not re.fullmatch(r"reel_[a-z][a-z0-9_]{0,40}",manifest.stem):continue
+        film=manifest.with_suffix(".mp4")
+        reel=json.loads(manifest.read_bytes())
+        if not film.is_file() or sha(film)!=reel["sha256"]:continue
+        title={"carriages":"Колесницы · с первой сборкой",
+               "wheels":"Колесницы · с предыдущей версией"}.get(manifest.stem[5:],manifest.stem[5:])
+        highlight+=f'<p><a href="{film.name}">{title} · {reel["frames"]/reel["fps"]:.1f} с</a></p>'
     if (root/"issues.mp4").is_file() and (root/"issues.json").is_file():
         reel=json.loads((root/"issues.json").read_bytes())
         if sha(root/"issues.mp4")==reel["sha256"]:
@@ -209,16 +248,16 @@ def build(versions,candidates=(),batch=None):
     указывает на кадр с наибольшей долей пикселей, для которых на любой проверенной глубине
     расходятся минимум три другие исходные маски при допуске в пиксель. Эти пиксели входят в IoU.
     Кнопки «До» и «После» открывают худший кадр соответствующей версии, «Контакт» показывает ближайшую
-    целую фазу к пику пересечений. Подробные данные доступны в <a href="review.json">JSON</a>.</p></details>
+    целую фазу к пику пересечений. Подробные данные доступны в <a href="{label}.json">JSON</a>.</p></details>
     <details><summary>Без проверенной сборки · {len(pending)}</summary>{html.escape(', '.join(pending))}</details>
     <input id="show" type="checkbox"><label for="show"> Показать предыдущие эксперименты</label>
     <table><thead><tr><th>Модель</th><th>До</th><th>После</th><th>Мин.</th><th>Низ</th><th>RGB</th>
     <th>Пары</th><th>Кадры ≥99%</th><th>Материалы</th></tr></thead><tbody>{''.join(rows)}</tbody></table>
     </body></html>"""
-    tmp=root/"review.tmp"
+    tmp=root/f"{label}.tmp"
     tmp.write_text(doc,encoding="utf-8")
-    tmp.replace(root/"review.html")
-    print(root/"review.html",count,mean,passing,clear,flush=True)
+    tmp.replace(root/f"{label}.html")
+    print(root/f"{label}.html",count,mean,passing,clear,flush=True)
 
 
 if __name__=="__main__":
@@ -226,5 +265,6 @@ if __name__=="__main__":
     parser.add_argument("versions",nargs="+",help="Earlier versions first")
     parser.add_argument("--candidates",nargs="+",default=[])
     parser.add_argument("--batch")
+    parser.add_argument("--snapshot",help="Save review_NAME.html and its JSON separately from the live queue")
     args=parser.parse_args()
-    build(args.versions,args.candidates,args.batch)
+    build(args.versions,args.candidates,args.batch,args.snapshot)

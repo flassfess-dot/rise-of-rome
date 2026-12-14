@@ -45,7 +45,7 @@ def repaint(unit,parent,version,diffusion):
     base=src/"unpainted.glb" if (src/"unpainted.glb").exists() else src/"walk.glb"
     check_equal(original,playback(base))
     dest.mkdir(parents=True)
-    for filename in ["basket.json","detail.json","wheels.json","separation.json","thin-region.json"]:
+    for filename in ["axle.json","basket.json","feature.json","detail.json","wheels.json","separation.json","thin-region.json"]:
         if (src/filename).is_file():shutil.copyfile(src/filename,dest/filename)
     skin.save(dest/"skin.npz")
     np.savez(dest/"surface.npz",v=m.vertices,f=m.faces)

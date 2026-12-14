@@ -74,6 +74,7 @@ class Contact:
         sign=torch.where(pos[row,select]>=neg[row,select],1.,-1.)
         dirs=axes[row,select]*sign[:,None]
         self.entries=(t,u,v,dirs)
+        return pairs
 
     def loss(self,xyz):
         if self.entries is None:return 0.
