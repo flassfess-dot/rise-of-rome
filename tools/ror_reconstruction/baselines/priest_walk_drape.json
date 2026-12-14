@@ -1,0 +1,128 @@
+{
+  "sheet": "SLP/u_all_priest_walkA_x4.slp",
+  "source_sha256": "9f43810dc97673b8d2190be358af02770d2243e557e4192c99811fd031bb9cd4",
+  "frame_ms": 13.333333333333334,
+  "stored_frames_per_direction": 45,
+  "distinct_phases": 40,
+  "view_phase_shift": 5,
+  "directions": 32,
+  "bind_phase": 10,
+  "elevation": 31,
+  "mesh_count": 1,
+  "triangles": 33318,
+  "texture_px": [
+    2048,
+    1024
+  ],
+  "texture_phase": 2,
+  "joints": 223,
+  "cloth_controls": 192,
+  "clip": "Walk",
+  "channels": 446,
+  "keys_including_return": 41,
+  "duration_seconds": 0.5333333611488342,
+  "orbit_frames": 320,
+  "validator": {
+    "version": "2.0.0-dev.3.10",
+    "errors": 0,
+    "warnings": 0
+  },
+  "geometry": {
+    "glb_sha256": "4a6bab33f84eb761565d4f263ec77fd486897232ce989f8f5728de0dcef3ade4",
+    "blender": "4.5.9 LTS",
+    "topology": {
+      "weld_tolerance_decimal_places_m": 6,
+      "vertices_after_weld": 16663,
+      "component_vertices": [
+        15391,
+        636,
+        636
+      ],
+      "faces": 33318,
+      "boundary_edges": 0,
+      "edges_over_two_faces": 0,
+      "rest_area_under_1e-12_m2": 0
+    },
+    "joints": 223,
+    "frames": 40,
+    "samples": 640,
+    "substeps": 16,
+    "plane_tolerance_m": 1e-06,
+    "loop_error_m": 0.0,
+    "crook_length_range_m": 1.270670731967627e-06,
+    "keys_with_crossings": 0,
+    "samples_with_crossings": 0,
+    "max_pairs": 0
+  },
+  "max_rest_offset_mm": 0.4207660810201762,
+  "registered": {
+    "glb_sha256": "4a6bab33f84eb761565d4f263ec77fd486897232ce989f8f5728de0dcef3ade4",
+    "raw_frames": 1440,
+    "unique_pairs": 1280,
+    "mean_all_iou": 0.9079256914305434,
+    "mean_unique_iou": 0.9079199738775466,
+    "lower_image_iou": 0.8766394826902915,
+    "worst_iou": 0.852061170212766,
+    "worst_phase": 32,
+    "worst_view": 27,
+    "worst_raw_index": 17,
+    "clipped": 0,
+    "alignment": {
+      "0": 0.6537681791756658,
+      "-5": 0.6717708244750153,
+      "5": 0.924824802090446
+    },
+    "repeat_max_mae": 0.002436423788265306
+  },
+  "comparison": {
+    "before": {
+      "glb_sha256": "f2c5df0de5b2a0c627de0169a8c08440a4e7f7d7730db89de7167a38764a04c8",
+      "mean_unique_iou": 0.9302440779774027,
+      "lower_image_iou": 0.9205813165266765,
+      "worst_view": 10,
+      "worst_phase": 39,
+      "worst_iou": 0.8970459709840937,
+      "clipped": 0,
+      "stretch": {
+        "triangles": 9466,
+        "phases": 40,
+        "reference_area_m2": 0.910975599039296,
+        "p95": 2.5274916476509635,
+        "over_2": 0.08333170543390801
+      },
+      "side_lower_iou": {
+        "0": 0.9275206856457263,
+        "16": 0.9306466816390475
+      }
+    },
+    "after": {
+      "glb_sha256": "4a6bab33f84eb761565d4f263ec77fd486897232ce989f8f5728de0dcef3ade4",
+      "mean_unique_iou": 0.9079199738775466,
+      "lower_image_iou": 0.8766394826902915,
+      "worst_view": 27,
+      "worst_phase": 32,
+      "worst_iou": 0.852061170212766,
+      "clipped": 0,
+      "stretch": {
+        "triangles": 4906,
+        "phases": 40,
+        "reference_area_m2": 0.8963252760682516,
+        "p95": 1.5309150767901518,
+        "over_2": 0.0023178900083201674
+      },
+      "side_lower_iou": {
+        "0": 0.8947365292262026,
+        "16": 0.8942522643019479
+      }
+    }
+  },
+  "movie": {
+    "codec_name": "h264",
+    "width": 1536,
+    "height": 864,
+    "pix_fmt": "yuv420p",
+    "r_frame_rate": "30/1",
+    "duration": "37.333333",
+    "nb_frames": "1120"
+  }
+}
