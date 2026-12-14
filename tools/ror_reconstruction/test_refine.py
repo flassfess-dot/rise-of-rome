@@ -21,7 +21,7 @@ from refine_tune import quaternion_step
 from refine_subframe import subposes, affine, repair
 from refine_team import fix_platform, Clearance
 from refine_split import refine as densify, triangles
-from refine_rollback import blend_local, neighborhood
+from refine_rollback import blend_local, neighborhood, recover
 from refine_consistency import conflicts
 from refine_fit import Skin
 
@@ -272,6 +272,28 @@ class CudaTests(unittest.TestCase):
         np.testing.assert_array_equal(votes,[0,20])
         _,empty=conflicts(self.k,cams,masks,[],20)
         self.assertEqual(len(empty),0)
+
+    def test_rollback_restores_an_isolated_joint_motion(self):
+        from dataclasses import replace
+        left=trimesh.creation.icosphere(subdivisions=0,radius=1.)
+        right=left.copy().apply_translation([4.,0.,0.])
+        mesh=trimesh.util.concatenate((left,right))
+        joints=np.array([[0.,0.,0.],[4.,0.,0.]])
+        ids=np.zeros((len(mesh.vertices),4),dtype=int)
+        ids[len(left.vertices):,0]=1
+        weights=np.zeros_like(ids,dtype=float)
+        weights[:,0]=1.
+        rig=Skin(["Root","Surface.001"],[-1,0],joints,joints+1,ids,weights,
+                 np.tile(np.eye(3),(6,2,1,1)),np.tile(joints,(6,1,1)))
+        moved=replace(rig,pos=rig.pos.copy())
+        moved.pos[3,1]=[1.2,.1,.1]
+        logs=[]
+        result,restored=recover(mesh,moved,mesh,rig,logs.append)
+        self.assertGreater(logs[0][1],0)
+        self.assertEqual(logs[-1][-1],0)
+        self.assertGreater(restored.pos[3,1,0],2.)
+        np.testing.assert_allclose(restored.pos[0],rig.pos[0])
+        np.testing.assert_array_equal(result.faces,mesh.faces)
 
     def test_shared_atlas(self):
         src=np.zeros((16,16,3),np.uint8)

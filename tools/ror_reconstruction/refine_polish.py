@@ -51,7 +51,7 @@ def validate_parent(src,mesh,skin,scale):
         raise ValueError("Source animation differs from GLB")
 
 
-def trial(name,version,parent,steps,review,precise=False,split=0):
+def trial(name,version,parent,steps,review,precise=False,split=0,protect=False):
     if steps<0 or (precise and steps==0):raise ValueError("Invalid pass length")
     start=time.monotonic()
     def tick(v):
@@ -73,17 +73,27 @@ def trial(name,version,parent,steps,review,precise=False,split=0):
         from refine_split import refine
         if split<1:raise ValueError("Positive subdivision budget required")
         m,skin=refine(m,skin,split,tick)
+    if protect:
+        from dataclasses import replace
+        if rec["max_pairs"] or any(not name.startswith("Surface.") for name in skin.names[1:]):
+            raise ValueError("Protect requires a clean parent with independent surface controls")
+        reference=m.copy()
+        baseline=replace(skin,weights=skin.weights.copy(),world=skin.world.copy(),pos=skin.pos.copy())
     history=[]
     if steps:
         m,skin,history=optimize(seq,m,skin,ang,tick,steps,polish=True,precise=precise,subdivided=bool(split))
         torch.cuda.empty_cache()
     from refine_subframe import repair
     m,contacts=repair(m,skin,tick)
+    if protect:
+        from refine_rollback import recover
+        torch.cuda.empty_cache()
+        m,skin=recover(m,skin,reference,baseline,tick)
     save(dest/"contacts.json",contacts)
     np.savez(dest/"surface.npz",v=m.vertices,f=m.faces)
     skin.save(dest/"skin.npz")
     save(dest/"history.json",history)
-    save(dest/"parent.json",dict(version=parent,hash=rec["hashes"]["walk.glb"],steps=steps,precise=precise,split=split))
+    save(dest/"parent.json",dict(version=parent,hash=rec["hashes"]["walk.glb"],steps=steps,precise=precise,split=split,protect=protect))
     if review:
         torch.cuda.empty_cache()
         export(unit,seq,lib,ang,bind,m,skin,prev,dest,tick)
@@ -101,8 +111,9 @@ if __name__=="__main__":
     parser.add_argument("--parent",required=True)
     parser.add_argument("--steps",type=int,default=150)
     parser.add_argument("--split",type=int,default=0,help="Maximum number of edge midpoints")
+    parser.add_argument("--protect",action="store_true",help="Restore clean motion locally before export")
     parser.add_argument("--precise",action="store_true")
     parser.add_argument("--export",action="store_true")
     args=parser.parse_args()
     for name in args.names:
-        trial(name,args.version,args.parent,args.steps,args.export,args.precise,args.split)
+        trial(name,args.version,args.parent,args.steps,args.export,args.precise,args.split,args.protect)

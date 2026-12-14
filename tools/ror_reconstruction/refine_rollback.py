@@ -55,7 +55,13 @@ def recover(mesh,skin,reference,baseline,tick,limit=5):
     tick(("initial",len(hot)))
     if not len(hot):return mesh,skin
     if len(collisions(reference.vertices,baseline)):
-        raise ValueError("Refusing to use a self-intersecting reference")
+        # The old GLB is clean, but weights projected onto a new midpoint
+        # can still cause subpixel crossings. Use a corrected reference
+        # only if the independent collision check accepts the entire loop.
+        from refine_subframe import repair
+        reference,_=repair(reference,baseline,tick,iterations=110)
+        if len(collisions(reference.vertices,baseline)):
+            raise ValueError("Refusing to use a self-intersecting reference")
     mix=np.zeros(skin.pos.shape[:2])
     affected=np.zeros(len(mesh.vertices),bool)
     for loop in range(limit):
