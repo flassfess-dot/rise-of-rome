@@ -2,6 +2,7 @@
 import argparse
 from datetime import datetime
 import html
+import hashlib
 import json
 import re
 from collections import defaultdict
@@ -12,12 +13,37 @@ from night_worker import save,sha
 from night_batch import select
 
 
-def build(versions):
+def regressions(accepted,candidate):
+    """Compare measured results only when the reference and the checks coincide."""
+    if accepted["reference"]!=candidate["reference"] or accepted["samples"]!=candidate["samples"]:
+        return ["разные исходные данные"]
+    a,b=accepted["after"],candidate["after"]
+    flags=[label for k,label in [("mean","среднее"),("worst","минимум"),("bottom","низ")]
+           if b[k]<a[k]]
+    if b["rgb_mae"]>a["rgb_mae"]:flags.append("цвет")
+    if any(candidate[k]>accepted[k] for k in ["peak_pairs","hits","total_pairs"]):
+        flags.append("пересечения")
+    if accepted.get("carried"):
+        prior=accepted["carried"]
+        item=candidate.get("carried")
+        if (not item or item["max_pairs"][1]>prior["max_pairs"][1] or
+            item["max_pairs"][2]>prior["max_pairs"][2] or item["rigid_error_px"]>.001 or
+            item["grip_worst_px"] is None or item["grip_worst_px"]>1.0):
+            flags.append("корзина")
+    if candidate["loop"]>1.e-5:flags.append("стык цикла")
+    topo=candidate["topology"]
+    if any(topo.get(k,1) for k in ("boundary_edges","edges_over_two_faces","rest_area_under_1e-12_m2")):
+        flags.append("топология")
+    return flags
+
+
+def build(versions,candidates=(),batch=None):
     root=ROOT/"experiments"
     units=select(discover(ASSETS),None,None,None)
     wanted={x.name for x in units}
     models=defaultdict(list)
-    for version in versions:
+    if len(set(versions)|set(candidates))!=len(versions)+len(candidates):raise ValueError('Specify each version only once')
+    for version in [*versions,*candidates]:
         if not re.fullmatch(r"[a-z0-9_]+",version):
             raise ValueError(version)
         for file in sorted((root/version).glob("*/report.json")):
@@ -43,6 +69,15 @@ def build(versions):
                 report=json.loads(audit.read_bytes())
                 if report["registration"]==r["registration"]:
                     data["conflict"]=report["worst"]
+            geometry=load("geometry.json")
+            data.update(reference=hashlib.sha256(json.dumps([r["registration"],r["angle"],r["previous_hash"]],
+                                    sort_keys=True).encode()).hexdigest(),
+                        total_pairs=sum(geometry["crossing_pairs"]),carried=geometry.get("carried"),regressions=[])
+            if version in candidates and models[key]:
+                data["regressions"]=regressions(models[key][-1],data)
+                if data["regressions"]:
+                    models[key].insert(len(models[key])-1,data)
+                    continue
             models[key].append(data)
 
     def issue_score(x):
@@ -77,6 +112,13 @@ def build(versions):
         if x["conflict"] and x["conflict"]["conflict_3"]:
             z=x["conflict"]
             note+=f' <a href="../consistency/{name}.json">Исходник D{z["direction"]:02} · фаза {1+z["phase"]} · расхождение {z["conflict_3"]} / {z["pixels"]} пикс.</a>'
+        if x["carried"]:
+            z=x["carried"]
+            note+=f' Корзина · пик пересечений с телом {z["max_pairs"][1]} · внутри {z["max_pairs"][2]}'
+            if z["grip_worst_px"] is not None:
+                note+=f' · макс. зазор у ладони {z["grip_worst_px"]:.2f} пикс.'
+        if x["regressions"]:
+            note+="<br>Оставлена предыдущая версия. Причина — "+", ".join(x["regressions"])
         if note:note=f'<div class="note">{note}</div>'
         flag="risk" if x["peak_pairs"] else "pass"
         return f'''<tr class="{"alt" if alternate else "main"}"><td>{name}<small>{tag}</small></td>
@@ -96,7 +138,7 @@ def build(versions):
     clear=sum(z["peak_pairs"]==0 for z in current)
     pending=sorted(wanted-set(order))
     stamp=datetime.now().isoformat(" ",timespec="minutes")
-    save(root/"review.json",dict(time=stamp,versions=versions,mean=mean,over99=passing,clear=clear,
+    save(root/"review.json",dict(time=stamp,versions=versions,candidates=candidates,mean=mean,over99=passing,clear=clear,
                                 pending=pending,variants=dict(models)))
     highlight=""
     if (root/"highlights.mp4").is_file() and (root/"highlights.json").is_file():
@@ -104,6 +146,9 @@ def build(versions):
         if sha(root/"highlights.mp4")==reel["sha256"]:
             highlight=f'<p><a href="highlights.mp4">Общий ролик · {reel["frames"]/reel["fps"]:.1f} с</a></p>'
     queue='<a href="pixels_v3/index.html">Ход фоновой очереди</a>' if (root/"pixels_v3/index.html").is_file() else ""
+    if batch is not None:
+        if not re.fullmatch(r"[a-z0-9_]+",batch):raise ValueError(batch)
+        if (root/batch/"index.html").is_file():queue=f'<a href="{batch}/index.html">Дополнительная обработка</a>'
     doc=f"""<!doctype html><html lang="ru"><meta charset="utf-8"><title>Контроль ходьбы</title>
     <style>body{{margin:3vw;background:#101722;color:#f3f6f7;font:15px/1.5 Segoe UI,sans-serif}}
     h1{{font-size:30px;margin:6px 0}}strong,.pass{{color:#81e7c4}}.risk{{color:#ffb786}}
@@ -122,7 +167,9 @@ def build(versions):
     <div>Без пересечений в проверке<strong>{clear} / {count}</strong></div></section>
     <p>Видео показывает оригинал, ночную сборку и текущий вариант. Сначала идут модели с самыми низкими
     оценками отдельного кадра. Для каждой взят последний проверенный вариант в указанном списке версий.
-    Результаты экспериментов могут уступать предыдущим по отдельным показателям.</p>
+    Результаты экспериментов могут уступать предыдущим по отдельным показателям.
+    Дополнительный проход заменяет основную строку только после сопоставления силуэта, цвета,
+    пересечений и геометрии. Причины отклонения видны в раскрытых строках.</p>
     <details><summary>Как читать таблицу</summary><p>Среднее и минимум IoU рассчитаны по всем фазам с 32 направлений.
     «Низ» показывает нижнюю треть в двух профилях. RGB показывает среднюю ошибку цвета от 0 до 255
     на общих пикселях. В столбце «Пары» указаны пиковое число пересекающихся пар треугольников и
@@ -146,4 +193,7 @@ def build(versions):
 if __name__=="__main__":
     parser=argparse.ArgumentParser()
     parser.add_argument("versions",nargs="+",help="Earlier versions first")
-    build(parser.parse_args().versions)
+    parser.add_argument("--candidates",nargs="+",default=[])
+    parser.add_argument("--batch")
+    args=parser.parse_args()
+    build(args.versions,args.candidates,args.batch)

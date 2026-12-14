@@ -14,7 +14,7 @@ def sample_indices(total,cap,device):
     return torch.arange(cap,dtype=torch.long,device=device)*total//cap
 
 
-def samples(seq, angle, binary, rows=12):
+def samples(seq, angle, binary, rows=12, cap=6_000_000):
     k=Kernels()
     xyz,faces,uv,rgb,_=playback(binary)
     o=seq.orbit
@@ -38,13 +38,13 @@ def samples(seq, angle, binary, rows=12):
         rays.append(torch.cat([coords[valid],ref[valid][:,:3]],dim=1))
     rays=torch.cat(rays)
     if not len(rays):raise ValueError("No visible atlas samples")
-    if len(rays)>6_000_000:
+    if len(rays)>cap:
         # A float32 linspace may round the last index up beyond 2**24.
-        rays=rays[sample_indices(len(rays),6_000_000,"cuda")]
+        rays=rays[sample_indices(len(rays),cap,"cuda")]
     return rays,rgb
 
 
-def refine(base,rays,passes=10):
+def refine(base,rays,passes=10,diffusion=0.,anchor=.12):
     size=len(base)
     tex=gpu(base.copy()).reshape(-1,3)
     original=tex.clone()
@@ -73,12 +73,20 @@ def refine(base,rays,passes=10):
         if it in (0,passes):
             print("Texture training MAE",it,float(total)/(3*len(rays)),flush=True)
         if it==passes:break
-        tex.add_(.95*(gradient+.12*(original-tex))/(count+.12))
+        tex.add_(.95*(gradient+anchor*(original-tex))/(count+anchor))
         # Diffuse the colour correction, preserving the original atlas edges.
         # Nearby unobserved texels fill gaps between rays in the UV map.
         delta=(tex-original).T.reshape(1,3,size,size)
         smooth=torch.nn.functional.avg_pool2d(delta,3,1,1,count_include_pad=False)
         tex.add_((smooth-delta).reshape(3,-1).T*(.68/(1+count)))
+        if diffusion:
+            # Diffuse unreliable high-frequency differences across nearby UV samples.
+            # A robust penalty permits real material edges to remain discontinuous.
+            x=tex.T.reshape(1,3,size,size)
+            smooth=torch.nn.functional.avg_pool2d(x,3,1,1,count_include_pad=False)
+            deviation=(smooth-x).reshape(3,-1).T
+            spatial=(1+deviation.square().mean(1,keepdims=True)/28**2).rsqrt()
+            tex.add_(diffusion*deviation*spatial/(1.+.45*count))
         tex.clamp_(0,255)
     return tex.round().byte().cpu().numpy().reshape(size,size,3)
 

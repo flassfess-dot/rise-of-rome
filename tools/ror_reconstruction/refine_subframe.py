@@ -57,8 +57,14 @@ def repair(mesh,skin,tick,iterations=65):
     normal=torch.linalg.cross(base[j]-base[i],base[k]-base[i])
     area=normal.norm(dim=-1).clamp_min(.001)
     normal=normal/area[:,None]
-    locked=np.array([name.startswith(("Wheel.","Detail.")) for name in skin.names])
-    fixed=gpu(locked[skin.ids[:,0]],torch.bool)
+    locked=np.array([name.startswith(("Wheel.","Detail.","Basket")) for name in skin.names])
+    fixed=locked[skin.ids[:,0]]
+    if "Basket" in skin.names:
+        # Keep the rigid load and its grasp rigid. The outer wrist blends into
+        # the forearm and can still need small rest corrections at a crease.
+        hand=skin.ids[:,0]==skin.names.index("Basket")
+        fixed[hand]=skin.weights[hand,0]>.975
+    fixed=gpu(fixed,torch.bool)
     delta=torch.zeros_like(base,requires_grad=True)
     optimizer=torch.optim.Adam([delta],lr=.017)
     history=[]

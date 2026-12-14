@@ -2,7 +2,7 @@
 import unittest
 from types import SimpleNamespace
 from pathlib import Path
-from refine_suite import worker_command
+from refine_suite import worker_command,source_cases
 import numpy as np
 from PIL import Image
 import torch
@@ -58,7 +58,9 @@ class RegistrationTests(unittest.TestCase):
     def test_specific_family_dispatch(self):
         for name,script in [("bowman","thin"),("improved_bowman","thin"),
                             ("composite_bowman","thin"),("chariot","wheels"),
-                            ("scythed_chariot","wheels"),("cavalry","tune"),("shortsword","tune")]:
+                            ("scythed_chariot","wheels"),("cavalry","tune"),("villager_forager","basket"),
+                            ("villager_forager_carry","basket"),("villager_farmer_carry","basket"),
+                            ("shortsword","tune")]:
             cmd=worker_command(Path("scripts"),"example",name,243)
             self.assertEqual(Path(cmd[2]).name,"refine_"+script+".py")
             self.assertEqual(cmd[cmd.index("--steps")+1],"243")
@@ -77,6 +79,52 @@ class RegistrationTests(unittest.TestCase):
         # identical frames. Reject the correction in that case.
         seq[16:]=seq[:16]
         self.assertEqual(temporal_drift(seq,0),0)
+
+    def test_verified_parents_and_family_routing(self):
+        names=["gazelle","villager_lumber","cavalry"]
+        cases=["old/cavalry","earlier/gazelle"]
+        self.assertEqual(list(source_cases("new",cases,names).items()),[("cavalry","old"),("gazelle","earlier")])
+        for bad in [["old/cavalry","old/cavalry"],["../cavalry"],["old/unknown"],["new/gazelle"]]:
+            with self.assertRaises(ValueError):source_cases("new",bad,names)
+        args=worker_command(Path("scripts"),"new","cavalry",240,"old")
+        self.assertEqual(Path(args[2]).name,"refine_polish.py")
+        self.assertIn("--export",args)
+        self.assertEqual(args[args.index("--parent")+1],"old")
+
+    def test_continuation_can_repair_only(self):
+        flags=worker_command(Path("scripts"),"candidate","villager_forager",0,"old",True)
+        self.assertIn("--folds",flags)
+        self.assertIn("--export",flags)
+        self.assertEqual(flags[flags.index("--steps")+1],"0")
+        with self.assertRaises(ValueError):
+            worker_command(Path("."),"new","axeman",0,None,True)
+
+    def test_ignore_regressions_even_when_average_improves(self):
+        from refine_review import regressions
+        a=dict(reference="same",samples=180,peak_pairs=4,hits=10,total_pairs=32,loop=0.,
+               topology=dict(boundary_edges=0,edges_over_two_faces=0,**{"rest_area_under_1e-12_m2":0}),
+               after=dict(mean=.97,worst=.94,bottom=.95,rgb_mae=17.))
+        improved=dict(a,after=dict(a["after"],mean=.98))
+        self.assertEqual(regressions(a,improved),[])
+        for edit in [dict(reference="other"),dict(hits=11),dict(total_pairs=33),dict(peak_pairs=5),
+                     dict(topology={}),dict(loop=.02),dict(samples=179)]:
+            self.assertTrue(regressions(a,dict(improved,**edit)))
+        for key,val in [("bottom",.94),("worst",.93),("rgb_mae",17.1)]:
+            self.assertTrue(regressions(a,dict(improved,after=dict(improved["after"],**{key:val}))))
+        item=dict(max_pairs=[4,0,0],rigid_error_px=.0001,grip_worst_px=.3)
+        held=dict(a,carried=item)
+        self.assertTrue(regressions(held,improved))
+        self.assertFalse(regressions(held,dict(improved,carried=item)))
+        self.assertTrue(regressions(held,dict(improved,carried=dict(item,max_pairs=[1,1,0]))))
+
+    def test_repaint_verifies_uv_geometry_and_animation(self):
+        from refine_paint import check_equal
+        data=[np.array([value]) for value in (1,2,3,4)]
+        check_equal(data,[*data[:3],np.array([9])])
+        for k in range(3):
+            copy=list(data)
+            copy[k]=np.zeros(1)
+            with self.assertRaises(ValueError):check_equal(data,copy)
 
     def test_subsampling_above_float_precision(self):
         for n in [16777220,33554432,33554436]:
@@ -103,6 +151,40 @@ class RegistrationTests(unittest.TestCase):
 
 
 class GeometryTests(unittest.TestCase):
+    def test_component_count_independent_of_face_order(self):
+        from refine_carried import item_faces
+        faces=np.array([[1,0,2],[6,4,5],[0,2,3],[2,1,3],[3,0,1]])
+        np.testing.assert_array_equal(item_faces(faces,3),[False,True,False,False,False])
+        with self.assertRaises(ValueError):item_faces(faces,7)
+        with self.assertRaises(ValueError):item_faces(faces[:2, :]-[[0,0,0],[1,1,1]],3)
+
+    def test_rigid_load_uses_the_same_animated_control(self):
+        from refine_basket import add_basket
+        from scipy.spatial.transform import Rotation
+        unit=trimesh.creation.icosphere(subdivisions=0)
+        rig=toy_skin()
+        rig.ids=np.tile(rig.ids,(3,1))
+        rig.weights=np.tile(rig.weights,(3,1))
+        motion=np.array([[0.,0.,0.],[7.,1.,3.]])
+        axes=Rotation.from_euler("z",[45.,120.],degrees=True).as_matrix()
+        body=unit.copy().apply_translation([0,0,21.8])
+        model,skin=add_basket(body,rig,unit,motion,axes,0)
+        self.assertEqual(skin.names[-1],"Basket")
+        xyz=skin.points(model.vertices)
+        np.testing.assert_allclose(xyz[1,-len(unit.vertices):],unit.vertices@axes[1].T+motion[1],atol=1.e-5)
+        np.testing.assert_allclose(xyz[1,0],body.vertices[0]@axes[0]@axes[1].T+motion[1],atol=1.e-5)
+
+    def test_fairing_rejects_reversed_or_collapsed_faces(self):
+        from refine_fair import preserve_faces,blend_weights
+        base=np.array([[0.,0,0],[1.,0,0],[0.,1.,0],[2.,0,0],[3.,0,0],[2.,1.,0]])
+        trial=base.copy()
+        trial[2,1]=-1.
+        trial[4,0]=2.
+        np.testing.assert_array_equal(preserve_faces(base,np.arange(6).reshape(2,3),trial),base)
+        ids,w=blend_weights(np.array([[.4,.15,.25,.11,.08,.01]]))
+        np.testing.assert_array_equal(ids,[[0,2,1,3]])
+        self.assertAlmostEqual(w.sum(),1.)
+
     def test_holes_survive_reduction(self):
         ROOT.mkdir(exist_ok=True,parents=True)
         surface=trimesh.creation.torus(major_radius=3.,minor_radius=.4)
@@ -261,6 +343,18 @@ class CudaTests(unittest.TestCase):
         self.assertEqual(counts,[[0,0,0]])
         np.testing.assert_array_equal(out.vertices,mesh.vertices)
 
+    def test_clean_surface_is_unchanged_by_fairing(self):
+        from refine_fair import fair,Replay
+        mesh=trimesh.creation.icosphere(subdivisions=0)
+        skin=toy_skin()
+        skin.weights=np.tile(skin.weights,(3,1))
+        skin.ids=np.tile(skin.ids,(3,1))
+        np.testing.assert_allclose(Replay(mesh,skin).xyz[::4].cpu().numpy(),skin.points(mesh.vertices),atol=1.e-6)
+        result,binding,info=fair(mesh,skin,lambda _:None)
+        self.assertIs(result,mesh)
+        self.assertIs(binding,skin)
+        self.assertEqual(info["after"],(0,0))
+
     def test_source_disagreement_across_cameras(self):
         cams=np.repeat(np.eye(3,4)[None],32,axis=0)
         masks=np.zeros((32,15,15),bool)
@@ -301,6 +395,16 @@ class CudaTests(unittest.TestCase):
         out=refine(src,rays,passes=15)
         self.assertLess(abs(out[7,7].astype(float)-[20,40,60]).max(),3)
         self.assertEqual(out[0,0].sum(),0)
+
+    def test_texture_diffusion_damps_noise_but_preserves_edges(self):
+        src=np.zeros((16,16,3),np.uint8)
+        src[:,8:]=200
+        src[8,4]=20
+        rays=gpu(np.tile([.9,.2,200,200,200],(50,1)))
+        out=refine(src,rays,passes=4,diffusion=.65,anchor=.03)
+        self.assertLess(out[8,4,0],src[8,4,0])
+        self.assertGreater(int(out[6,8,0])-int(out[6,7,0]),120)
+        self.assertEqual(out[6,14,0],200)
 
     def test_zbuffer_and_atlas_lookup(self):
         src=gpu([[0,0,1],[4,0,1],[0,4,1],[0,0,5],[4,0,5],[0,4,5]])

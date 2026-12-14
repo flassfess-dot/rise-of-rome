@@ -79,9 +79,29 @@ def freeze(folder):
     return src
 
 
-def worker_command(src,version,name,steps):
+def source_cases(version,cases,roster):
+    parents={}
+    for entry in cases:
+        fields=entry.split("/")
+        if len(fields)!=2 or not all(re.fullmatch(r"[a-z0-9_]+",s) for s in fields):
+            raise ValueError(f"Expected version/unit for {entry}")
+        parent,name=fields
+        if parent==version or name in parents or name not in roster:
+            raise ValueError(f"Invalid source or duplicate unit in {entry}")
+        parents[name]=parent
+    return parents
+
+
+def worker_command(src,version,name,steps,parent=None,folds=False):
     base=[sys.executable,"-B"]
     args=[name,"--version",version,"--steps",str(steps)]
+    if parent:
+        flags=["--folds"] if folds else []
+        return base+[str(src/"refine_polish.py")]+args+["--parent",parent,"--export"]+flags
+    if folds:raise ValueError("Expected a verified parent for fold repair")
+    from refine_carried import SUPPORTED
+    if name in SUPPORTED:
+        return base+[str(src/"refine_basket.py")]+args+["--polish","260","--export"]
     if name in {"chariot","chariot_archer","scythed_chariot"}:
         flags=["--horse"]
         if name=="scythed_chariot":flags.append("--separate")
@@ -93,8 +113,9 @@ def worker_command(src,version,name,steps):
     return base+[str(src/"refine_tune.py")]+args+flags
 
 
-def run(folder,units,src,steps):
-    status=dict(pid=os.getpid(),queue=units,done=[],failed=[],current="",version=folder.name,steps=steps)
+def run(folder,units,src,steps,parents=None,folds=False):
+    parents=parents or {}
+    status=dict(pid=os.getpid(),queue=units,done=[],failed=[],current="",version=folder.name,steps=steps,parents=parents,folds=folds)
     def update(msg):
         status.update(status=msg,time=datetime.now().isoformat(timespec="seconds"))
         save(folder/"status.json",status)
@@ -120,7 +141,7 @@ def run(folder,units,src,steps):
             continue
         dest.mkdir(exist_ok=True,parents=True)
         update("В работе")
-        argv=worker_command(src,folder.name,name,steps)
+        argv=worker_command(src,folder.name,name,steps,parents.get(name),folds)
         with (dest/"run.log").open("ab") as log:
             result=subprocess.run(argv,stdin=subprocess.DEVNULL,stdout=log,stderr=subprocess.STDOUT,
                                   creationflags=subprocess.BELOW_NORMAL_PRIORITY_CLASS)
@@ -140,26 +161,50 @@ def main():
     parser.add_argument("action",choices=("start","run","stop"))
     parser.add_argument("--version",required=True)
     parser.add_argument("--steps",default=330,type=int)
+    parser.add_argument("--folds",action="store_true",help="Local correction of existing bindings in a continuation")
+    parser.add_argument("--from-cases",nargs="+",default=[],metavar="VERSION/UNIT",
+                        help="Continue from verified rigs in this order")
     args=parser.parse_args()
-    if not re.fullmatch(r"[a-z0-9_]+",args.version) or args.steps<1:
-        parser.error("Use a simple version identifier and at least one step")
+    if not re.fullmatch(r"[a-z0-9_]+",args.version) or args.steps<int(not args.folds):
+        parser.error("Use a simple version identifier and a positive step count (zero allowed with --folds)")
     folder=ROOT/"experiments"/args.version
     folder.mkdir(exist_ok=True,parents=True)
     if args.action=="stop":
         (folder/"stop").touch()
         return
     preflight(folder)
+    if args.folds and not (args.from_cases or (folder/"continue.json").is_file()):
+        parser.error("--folds requires --from-cases or a saved plan")
     if args.action=="start":
         handle=lock(ROOT)
         if not handle:
             raise RuntimeError("Another refinement queue is active")
         with handle:
+            if args.from_cases or (folder/"continue.json").is_file():
+                names=[u.name for u in select(discover(ASSETS),None,None,None)]
+                parents=source_cases(args.version,args.from_cases,names)
+                plan=folder/"continue.json"
+                if plan.is_file():
+                    previous=json.loads(plan.read_bytes())
+                    if ((args.from_cases and args.from_cases!=previous["cases"]) or
+                        args.steps!=previous["steps"] or args.folds!=previous.get("folds",False)):
+                        raise RuntimeError("The continuation plan changed. Use a new version.")
+                else:
+                    if (folder/"source.json").exists():
+                        raise RuntimeError("Start a continuation in a new version")
+                    for name,v in parents.items():
+                        src=folder.parent/v/name
+                        if not verified(src) or not (src/"skin.npz").is_file():
+                            raise RuntimeError(f"Incomplete source {v}/{name}")
+                        if args.steps and (src/"basket.json").is_file():
+                            raise RuntimeError("Use zero steps and --folds to preserve the basket")
+                    save(plan,dict(cases=args.from_cases,steps=args.steps,folds=args.folds))
             src=freeze(folder)
         env=dict(os.environ,PYTHONIOENCODING="utf-8",TMP=str(ROOT),TEMP=str(ROOT),
                  OPENBLAS_NUM_THREADS="1",OMP_NUM_THREADS="1",MKL_NUM_THREADS="1")
         with (folder/"queue.log").open("ab") as log:
             proc=subprocess.Popen([sys.executable,"-B",str(src/"refine_suite.py"),"run",
-                                   "--version",args.version,"--steps",str(args.steps)],
+                                   "--version",args.version,"--steps",str(args.steps)]+(["--folds"] if args.folds else []),
                                   creationflags=subprocess.CREATE_NO_WINDOW,
                                   stdin=subprocess.DEVNULL,stdout=log,stderr=subprocess.STDOUT,env=env)
         print(proc.pid,folder/"index.html")
@@ -183,7 +228,15 @@ def main():
             early=["shortsword","villager_lumber","bowman","villager_forager","chariot",
                    "gazelle","cavalry","ballista","villager_farmer_carry","axeman"]
             ordered=[x for x in early if x in names]+[x for x in names if x not in early]
-            run(folder,ordered,HERE,args.steps)
+            parents={}
+            plan=folder/"continue.json"
+            if plan.is_file():
+                config=json.loads(plan.read_bytes())
+                if config["steps"]!=args.steps or config.get("folds",False)!=args.folds:
+                    raise ValueError("Options differ from the saved plan")
+                parents=source_cases(folder.name,config["cases"],names)
+                ordered=list(parents)
+            run(folder,ordered,HERE,args.steps,parents,args.folds)
         finally:
             ctypes.windll.kernel32.SetThreadExecutionState(0x80000000)
 

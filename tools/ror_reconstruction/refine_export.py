@@ -113,6 +113,10 @@ def export(unit,seq,lib,ang,pose,mesh,skin,prev,dest,tick,samples=4,paint=True):
         torch.cuda.empty_cache()
         (dest/"walk.glb").replace(dest/"unpainted.glb")
         (dest/"paint.glb").replace(dest/"walk.glb")
+    return assess(unit,seq,lib,ang,pose,skin,prev,dest,tick,samples,paint)
+
+
+def assess(unit,seq,lib,ang,pose,skin,prev,dest,tick,samples,paint):
     checks=validate(dest/"walk.glb",VALIDATOR,dest/"validation.json")
     if checks["numErrors"]:
         raise ValueError("glTF validation failed")

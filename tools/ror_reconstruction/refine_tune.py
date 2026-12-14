@@ -21,7 +21,7 @@ def quaternion_step(v):
                         f*(x*z-y), f*(y*z+x), 1-f*(x*x+y*y)),dim=-1).reshape(*x.shape,3,3)
 
 
-def optimize(seq,mesh,skin,angle,tick,iterations=160,learn_rest=True,clearance=None,polish=False,precise=False,subdivided=False):
+def optimize(seq,mesh,skin,angle,tick,iterations=160,learn_rest=True,clearance=None,polish=False,precise=False,subdivided=False,shape_filter=None,settle=False):
     if iterations<1:raise ValueError("Positive iteration count required")
     model=Silhouettes(seq,angle,mesh)
     contacts=Contact(model)
@@ -56,6 +56,9 @@ def optimize(seq,mesh,skin,angle,tick,iterations=160,learn_rest=True,clearance=N
     if precise:
         if not polish:raise ValueError("A precise pass requires a fitted rig")
         rates=[.008,.00042,.005,.009][:len(variables)]
+    if settle:
+        if not precise:raise ValueError("Settling requires a precise pass")
+        rates=[.00077,.000034,.00082,.0016][:len(variables)]
     opt=torch.optim.Adam([dict(params=[p],lr=rate) for p,rate in zip(variables,rates)])
     history=[]
     best=None
@@ -72,7 +75,7 @@ def optimize(seq,mesh,skin,angle,tick,iterations=160,learn_rest=True,clearance=N
             pos=pos.clone()
             for j,x in resolved.items():
                 pos[:,j]=x
-        rest=v+shape
+        rest=v+(shape if shape_filter is None else shape_filter(shape))
         weights=(logw+weight).softmax(dim=1)
         # Disallow new influences on a vertex. Top four links stay fixed.
         weights=weights*(w0>0)
@@ -111,6 +114,7 @@ def optimize(seq,mesh,skin,angle,tick,iterations=160,learn_rest=True,clearance=N
         pressure=min(1.,max(0.,(frac-.38)*2.5))
         if polish:pressure=1.6+frac*.4
         if precise:pressure=2.2+frac*.8
+        if settle:pressure=2.93+frac*.07
         gradient,score=model.forces(xyz.detach().contiguous(),limit=1.2 if polish else 6.-4.7*frac,fine=pressure)
         # Penalize distortion relative to the bind surface, with a stiffer barrier
         # at severe collapse or stretch. Rigid motion costs nothing.
@@ -160,6 +164,8 @@ def optimize(seq,mesh,skin,angle,tick,iterations=160,learn_rest=True,clearance=N
                 lower=torch.minimum(.54*rest_length,base_length*.96*rest_length/lengths)
                 violation=(distance-upper).relu()+(lower-distance).relu()
                 regularizer=regularizer+8.*violation.square().sum()
+            if settle:
+                regularizer=.55*regularizer+.5*barrier+.45*t*bind_fold
         if clearance is not None:
             regularizer=regularizer+min(1.,.1+2*frac)*clearance(xyz)
         if polish or frac>=.40:

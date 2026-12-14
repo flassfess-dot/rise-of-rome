@@ -51,7 +51,8 @@ def validate_parent(src,mesh,skin,scale):
         raise ValueError("Source animation differs from GLB")
 
 
-def trial(name,version,parent,steps,review,precise=False,split=0,protect=False):
+def trial(name,version,parent,steps,review,precise=False,split=0,protect=False,settle=False,folds=False):
+    if settle:precise=True
     if steps<0 or (precise and steps==0):raise ValueError("Invalid pass length")
     start=time.monotonic()
     def tick(v):
@@ -69,6 +70,11 @@ def trial(name,version,parent,steps,review,precise=False,split=0,protect=False):
     m=load_surface(src,seq.orbit.meters_per_pixel)
     skin=Skin.load(src/"skin.npz")
     validate_parent(src,m,skin,seq.orbit.meters_per_pixel)
+    basket=None
+    if (src/"basket.json").is_file():
+        if steps or split:raise ValueError("Use the dedicated basket solver for silhouette fitting")
+        basket=json.loads((src/"basket.json").read_bytes())
+        save(dest/"basket.json",basket)
     if split:
         from refine_split import refine
         if split<1:raise ValueError("Positive subdivision budget required")
@@ -81,10 +87,15 @@ def trial(name,version,parent,steps,review,precise=False,split=0,protect=False):
         baseline=replace(skin,weights=skin.weights.copy(),world=skin.world.copy(),pos=skin.pos.copy())
     history=[]
     if steps:
-        m,skin,history=optimize(seq,m,skin,ang,tick,steps,polish=True,precise=precise,subdivided=bool(split))
+        m,skin,history=optimize(seq,m,skin,ang,tick,steps,polish=True,precise=precise,subdivided=bool(split or settle),settle=settle)
         torch.cuda.empty_cache()
     from refine_subframe import repair
     m,contacts=repair(m,skin,tick)
+    if folds:
+        from refine_fair import finish
+        if protect:raise ValueError("A protected parent has no folds")
+        m,skin,details=finish(m,skin,tick,protected=[basket["palm"]] if basket else [])
+        save(dest/"fair.json",details)
     if protect:
         from refine_rollback import recover
         torch.cuda.empty_cache()
@@ -93,7 +104,7 @@ def trial(name,version,parent,steps,review,precise=False,split=0,protect=False):
     np.savez(dest/"surface.npz",v=m.vertices,f=m.faces)
     skin.save(dest/"skin.npz")
     save(dest/"history.json",history)
-    save(dest/"parent.json",dict(version=parent,hash=rec["hashes"]["walk.glb"],steps=steps,precise=precise,split=split,protect=protect))
+    save(dest/"parent.json",dict(version=parent,hash=rec["hashes"]["walk.glb"],steps=steps,precise=precise,split=split,protect=protect,settle=settle,folds=folds))
     if review:
         torch.cuda.empty_cache()
         export(unit,seq,lib,ang,bind,m,skin,prev,dest,tick)
@@ -112,8 +123,10 @@ if __name__=="__main__":
     parser.add_argument("--steps",type=int,default=150)
     parser.add_argument("--split",type=int,default=0,help="Maximum number of edge midpoints")
     parser.add_argument("--protect",action="store_true",help="Restore clean motion locally before export")
+    parser.add_argument("--folds",action="store_true",help="Local skin and surface fairing after contact correction")
+    parser.add_argument("--settle",action="store_true",help="Small final corrections to an already fitted pose")
     parser.add_argument("--precise",action="store_true")
     parser.add_argument("--export",action="store_true")
     args=parser.parse_args()
     for name in args.names:
-        trial(name,args.version,args.parent,args.steps,args.export,args.precise,args.split,args.protect)
+        trial(name,args.version,args.parent,args.steps,args.export,args.precise,args.split,args.protect,args.settle,args.folds)
