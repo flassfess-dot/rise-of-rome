@@ -19,14 +19,15 @@ def item_faces(welded,count):
         if np.array_equal(parent,before):break
     ids,counts=np.unique(parent,return_counts=True)
     label=ids[counts==count]
-    if len(label)!=1:raise ValueError("Basket component is ambiguous")
+    if len(label)!=1:raise ValueError("Rigid component is ambiguous")
     return parent[welded[:,0]]==label[0]
 
 
 class Carried:
-    def __init__(self,folder,mesh,faces,welded):
-        meta=json.loads((folder/"basket.json").read_bytes())
-        self.face=item_faces(welded,meta["basket_vertices"])
+    def __init__(self,folder,mesh,faces,welded,feature=False):
+        self.feature=feature
+        meta=json.loads((folder/('feature.json' if feature else 'basket.json')).read_bytes())
+        self.face=item_faces(welded,meta['vertices' if feature else 'basket_vertices'])
         self.indices=np.unique(faces[self.face])
         group=mesh.vertex_groups[meta["joint"]]
         values=np.zeros(len(mesh.data.vertices))
@@ -57,6 +58,9 @@ class Carried:
             self.dist.append(float(min(tree.find_nearest(tuple(xyz[i]))[3] for i in self.palm)/self.scale))
 
     def result(self):
+        if self.feature:
+            return dict(pairs=self.counts,columns=["body","between","line"],
+                        max_pairs=np.max(self.counts,axis=0).tolist(),rigid_error_px=max(self.error))
         return dict(body_basket_pairs=self.counts,columns=["body","between","basket"],
                     max_pairs=np.max(self.counts,axis=0).tolist(),
                     rigid_error_px=max(self.error),palm_min_px=self.dist,

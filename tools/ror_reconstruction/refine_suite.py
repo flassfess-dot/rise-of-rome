@@ -22,6 +22,7 @@ def verified(folder):
         data=json.loads((folder/"report.json").read_bytes())
         return (all(sha(folder/f)==data["hashes"][f] for f in ("walk.glb","compare.mp4","scores.json","geometry.json"))
                 and (folder/"worst.png").is_file() and (folder/"old-worst.png").is_file()
+                and (not (folder/"feature.json").is_file() or (folder/"detail.json").is_file())
                 and data["checks"][0]==0 and data["samples"]==4*data["registration"]["period"])
     except (OSError,ValueError,TypeError,KeyError):
         return False
@@ -113,9 +114,24 @@ def worker_command(src,version,name,steps,parent=None,folds=False):
     return base+[str(src/"refine_tune.py")]+args+flags
 
 
-def run(folder,units,src,steps,parents=None,folds=False):
+def gallery_order(current,version):
+    versions=list(current["versions"])
+    candidates=list(current.get("candidates",[]))
+    if version in versions:raise ValueError("An active queue cannot be a manually approved version")
+    if version not in candidates:candidates.append(version)
+    return versions,candidates
+
+
+def refresh_gallery(folder):
+    from refine_review import build
+    current=json.loads((folder.parent/"review.json").read_bytes())
+    versions,candidates=gallery_order(current,folder.name)
+    build(versions,candidates,batch=folder.name)
+
+
+def run(folder,units,src,steps,parents=None,folds=False,gallery=False):
     parents=parents or {}
-    status=dict(pid=os.getpid(),queue=units,done=[],failed=[],current="",version=folder.name,steps=steps,parents=parents,folds=folds)
+    status=dict(pid=os.getpid(),queue=units,done=[],failed=[],current="",version=folder.name,steps=steps,parents=parents,folds=folds,gallery=gallery)
     def update(msg):
         status.update(status=msg,time=datetime.now().isoformat(timespec="seconds"))
         save(folder/"status.json",status)
@@ -123,6 +139,15 @@ def run(folder,units,src,steps,parents=None,folds=False):
             page(folder,status)
         except (PermissionError,ValueError,KeyError) as exc:
             print("Review page busy or incomplete",exc,flush=True)
+        if gallery and (msg=="Проверено" or not status["current"]):
+            try:
+                refresh_gallery(folder)
+                status.pop("gallery_error",None)
+            except Exception as exc:
+                # The per-unit signed results remain independently reviewable.
+                status["gallery_error"]=str(exc)
+                print("Gallery update failed",exc,flush=True)
+            save(folder/"status.json",status)
         print(status["time"],msg,status["current"],flush=True)
     update("Проверка")
     for name in units:
@@ -161,6 +186,7 @@ def main():
     parser.add_argument("action",choices=("start","run","stop"))
     parser.add_argument("--version",required=True)
     parser.add_argument("--steps",default=330,type=int)
+    parser.add_argument("--gallery",action="store_true",help="Rebuild the existing local review with this queue as a candidate")
     parser.add_argument("--folds",action="store_true",help="Local correction of existing bindings in a continuation")
     parser.add_argument("--from-cases",nargs="+",default=[],metavar="VERSION/UNIT",
                         help="Continue from verified rigs in this order")
@@ -180,6 +206,8 @@ def main():
         if not handle:
             raise RuntimeError("Another refinement queue is active")
         with handle:
+            if args.gallery:
+                gallery_order(json.loads((folder.parent/"review.json").read_bytes()),folder.name)
             if args.from_cases or (folder/"continue.json").is_file():
                 names=[u.name for u in select(discover(ASSETS),None,None,None)]
                 parents=source_cases(args.version,args.from_cases,names)
@@ -204,7 +232,8 @@ def main():
                  OPENBLAS_NUM_THREADS="1",OMP_NUM_THREADS="1",MKL_NUM_THREADS="1")
         with (folder/"queue.log").open("ab") as log:
             proc=subprocess.Popen([sys.executable,"-B",str(src/"refine_suite.py"),"run",
-                                   "--version",args.version,"--steps",str(args.steps)]+(["--folds"] if args.folds else []),
+                                   "--version",args.version,"--steps",str(args.steps)]+(["--folds"] if args.folds else [])+
+                                   (["--gallery"] if args.gallery else []),
                                   creationflags=subprocess.CREATE_NO_WINDOW,
                                   stdin=subprocess.DEVNULL,stdout=log,stderr=subprocess.STDOUT,env=env)
         print(proc.pid,folder/"index.html")
@@ -236,7 +265,7 @@ def main():
                     raise ValueError("Options differ from the saved plan")
                 parents=source_cases(folder.name,config["cases"],names)
                 ordered=list(parents)
-            run(folder,ordered,HERE,args.steps,parents,args.folds)
+            run(folder,ordered,HERE,args.steps,parents,args.folds,args.gallery)
         finally:
             ctypes.windll.kernel32.SetThreadExecutionState(0x80000000)
 

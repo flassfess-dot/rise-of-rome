@@ -18,9 +18,10 @@ def inspect(folder, n, dt, steps):
     faces = np.array([tuple(t.vertices) for t in mesh.data.loop_triangles], dtype=np.int32)
     welded, topo = topology(mesh, faces)
     item=None
-    if (folder/"basket.json").is_file():
+    feature=(folder/"feature.json").is_file()
+    if (folder/"basket.json").is_file() or feature:
         from refine_carried import Carried
-        item=Carried(folder,mesh,faces,welded)
+        item=Carried(folder,mesh,faces,welded,feature)
     hits = []
     for k in range(n*steps+1):
         set_time(scene, k*dt/steps)
@@ -37,7 +38,7 @@ def inspect(folder, n, dt, steps):
         if item is not None:item.sample(pts,faces,a,b)
     report = dict(topology=topo, bones=len(arm.data.bones), substeps=steps,
                   loop_error_m=loop, crossing_pairs=hits)
-    if item is not None:report["carried"]=item.result()
+    if item is not None:report["feature" if feature else "carried"]=item.result()
     (folder/"geometry.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
 
 

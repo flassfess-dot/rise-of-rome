@@ -257,6 +257,36 @@ class LineClearance:
         return gap.square().sum()*1.8+attachment*.6
 
 
+def continuation(src,dest,mesh,skin,seq,optimize):
+    """Preserve the measured trajectory and the scoring region between passes."""
+    import json
+    import trimesh
+    paths=np.load(src/"line-fit.npy")
+    meta=json.loads((src/"detail.json").read_bytes())
+    joint=skin.names.index("Detail.01")
+    item=skin.ids[:,0]==joint
+    n=int((~item).sum())
+    if not item[n:].all() or item[:n].any() or not (skin.weights[item,0]>.9999).all():
+        raise ValueError("Expected the rigid component after the body")
+    if len(paths)!=seq.period or np.any(np.ptp(item[mesh.faces].astype(int),axis=1)):
+        raise ValueError("Incompatible motion or topology")
+    span=np.linalg.norm(paths[:,1]-paths[:,0],axis=1)
+    if not np.allclose(paths.mean(1),skin.pos[:,joint],rtol=0.,atol=.001):
+        raise ValueError("The feature path has changed")
+    a,b=skin.points(mesh.vertices)[:, -2:].transpose(1,0,2)
+    if max(np.abs(a-paths[:,0]).max(),np.abs(b-paths[:,1]).max())>.001:
+        raise ValueError("The feature no longer matches the original path")
+    np.save(dest/"line-fit.npy",paths)
+    save(dest/"feature.json",dict(joint="Detail.01",vertices=len(item)-n,
+                meters_per_pixel=seq.orbit.meters_per_pixel,length=float(span.mean())))
+    guard=None
+    if optimize:
+        body=trimesh.Trimesh(mesh.vertices[:n],mesh.faces[~item[mesh.faces[:,0]]],process=False)
+        clearance=LineClearance(body,paths,meta["radius"])
+        guard=lambda xyz:12.*clearance(xyz)
+    return dict(paths=paths,**meta),guard
+
+
 def trial(name,version,steps=270):
     from refine_fit import fit
     from refine_shape import clean_surface

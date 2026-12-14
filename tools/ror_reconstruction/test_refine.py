@@ -126,6 +126,27 @@ class RegistrationTests(unittest.TestCase):
             copy[k]=np.zeros(1)
             with self.assertRaises(ValueError):check_equal(data,copy)
 
+    def test_reject_loss_of_visible_line(self):
+        from refine_review import regressions
+        a=dict(reference="same",samples=180,peak_pairs=4,hits=10,total_pairs=32,loop=0.,
+               topology=dict(boundary_edges=0,edges_over_two_faces=0,**{"rest_area_under_1e-12_m2":0}),
+               after=dict(mean=.97,worst=.94,bottom=.95,rgb_mae=17.),
+               detail=dict(before=dict(pixels=28),after=dict(recall=.95,iou=.91)))
+        self.assertTrue(regressions(a,a))
+        checked=dict(a,feature=dict(max_pairs=[2,2,0],rigid_error_px=.0001))
+        self.assertEqual(regressions(a,checked),[])
+        for score in [dict(iou=.90,recall=.96),dict(iou=.92,recall=.94)]:
+            self.assertTrue(regressions(a,dict(checked,detail=dict(a["detail"],after=score))))
+        self.assertTrue(regressions(a,dict(checked,feature=dict(max_pairs=[1,1,1],rigid_error_px=.0001))))
+
+    def test_live_gallery_preserves_manual_order_and_checks_each_batch_once(self):
+        from refine_suite import gallery_order
+        prior=dict(versions=["a","b"],candidates=["test"])
+        self.assertEqual(gallery_order(prior,"test"),(["a","b"],["test"]))
+        self.assertEqual(gallery_order(prior,"next"),(["a","b"],["test","next"]))
+        self.assertEqual(prior["candidates"],["test"])
+        with self.assertRaises(ValueError):gallery_order(prior,"b")
+
     def test_issue_reel_wraps_to_direction_31_and_keeps_complete_cycles(self):
         from refine_highlights import ranges_for
         data=dict(after=dict(view=0),registration=dict(period=45),
@@ -192,6 +213,26 @@ class GeometryTests(unittest.TestCase):
         ids,w=blend_weights(np.array([[.4,.15,.25,.11,.08,.01]]))
         np.testing.assert_array_equal(ids,[[0,2,1,3]])
         self.assertAlmostEqual(w.sum(),1.)
+
+    def test_fixed_line_remains_on_its_track(self):
+        from refine_thin import add_line,continuation
+        import tempfile,json
+        body=trimesh.creation.icosphere(subdivisions=0)
+        rig=toy_skin()
+        rig.ids=np.tile(rig.ids,(3,1))
+        rig.weights=np.tile(rig.weights,(3,1))
+        path=np.array([[[0.,0.,4.],[16.,0.,4.]],[[1.,0.,4.],[1.,16.,4.]]])
+        m,rig=add_line(body,rig,path,0,.5)
+        seq=SimpleNamespace(period=2,orbit=SimpleNamespace(meters_per_pixel=.01))
+        with tempfile.TemporaryDirectory() as tmp:
+            src=Path(tmp)
+            np.save(src/"line-fit.npy",path)
+            (src/"detail.json").write_text(json.dumps(dict(radius=.5)))
+            data,guard=continuation(src,src,m,rig,seq,False)
+            self.assertIsNone(guard)
+            np.testing.assert_array_equal(data["paths"],path)
+            rig.pos[0,-1,2]+=1
+            with self.assertRaises(ValueError):continuation(src,src,m,rig,seq,False)
 
     def test_small_shell_needs_background_evidence(self):
         from refine_islands import reject

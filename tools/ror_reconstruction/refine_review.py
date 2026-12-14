@@ -23,6 +23,15 @@ def regressions(accepted,candidate):
     if b["rgb_mae"]>a["rgb_mae"]:flags.append("цвет")
     if any(candidate[k]>accepted[k] for k in ["peak_pairs","hits","total_pairs"]):
         flags.append("пересечения")
+    if accepted.get("detail"):
+        prior=accepted["detail"]
+        item=candidate.get("detail")
+        if (not item or item["before"]!=prior["before"] or
+            any(item["after"][k]<prior["after"][k] for k in ("recall","iou"))):
+            flags.append("тонкая деталь")
+        check=candidate.get("feature")
+        if not check or check["max_pairs"][2] or check["rigid_error_px"]>.001:
+            flags.append("жёсткость линии")
     if accepted.get("carried"):
         prior=accepted["carried"]
         item=candidate.get("carried")
@@ -72,7 +81,7 @@ def build(versions,candidates=(),batch=None):
             geometry=load("geometry.json")
             data.update(reference=hashlib.sha256(json.dumps([r["registration"],r["angle"],r["previous_hash"]],
                                     sort_keys=True).encode()).hexdigest(),
-                        total_pairs=sum(geometry["crossing_pairs"]),carried=geometry.get("carried"),regressions=[])
+                        total_pairs=sum(geometry["crossing_pairs"]),carried=geometry.get("carried"),feature=geometry.get("feature"),regressions=[])
             if version in candidates and models[key]:
                 data["regressions"]=regressions(models[key][-1],data)
                 if data["regressions"]:
@@ -102,6 +111,9 @@ def build(versions,candidates=(),batch=None):
         if x["detail"]:
             z=x["detail"]
             note=f'Тонкая линия · доля восстановленных пикселей {z["before"]["recall"]:.1%} → {z["after"]["recall"]:.1%}, IoU {z["after"]["iou"]:.1%}'
+        if x["feature"]:
+            z=x["feature"]
+            note+=f' · макс. пар на теле {z["max_pairs"][0]}, с линией {z["max_pairs"][1]}, внутри линии {z["max_pairs"][2]}'
         if x["wheels"]:
             z=x["wheels"]
             note=f'Спиц {z["source"]["spokes"]} · оборотов {z["refined"]["turns"]:.3f} · ошибка профиля {z["profile_mae_before"]:.1%} → {z["profile_mae_after"]:.1%}'

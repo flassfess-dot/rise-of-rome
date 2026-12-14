@@ -75,6 +75,12 @@ def trial(name,version,parent,steps,review,precise=False,split=0,protect=False,s
         if steps or split:raise ValueError("Use the dedicated basket solver for silhouette fitting")
         basket=json.loads((src/"basket.json").read_bytes())
         save(dest/"basket.json",basket)
+    line=None
+    guard=None
+    if "Detail.01" in skin.names:
+        from refine_thin import continuation
+        if islands or split:raise ValueError("Keep the thin component and its adjacent surface intact")
+        line,guard=continuation(src,dest,m,skin,seq,steps>0)
     if islands:
         from refine_islands import prune
         if steps or split or basket:raise ValueError("Isolate component removal in its own pass")
@@ -93,7 +99,7 @@ def trial(name,version,parent,steps,review,precise=False,split=0,protect=False,s
         baseline=replace(skin,weights=skin.weights.copy(),world=skin.world.copy(),pos=skin.pos.copy())
     history=[]
     if steps:
-        m,skin,history=optimize(seq,m,skin,ang,tick,steps,polish=True,precise=precise,subdivided=bool(split or settle),settle=settle)
+        m,skin,history=optimize(seq,m,skin,ang,tick,steps,polish=True,precise=precise,subdivided=bool(split or settle),settle=settle,clearance=guard)
         torch.cuda.empty_cache()
     from refine_subframe import repair
     m,contacts=repair(m,skin,tick)
@@ -114,6 +120,12 @@ def trial(name,version,parent,steps,review,precise=False,split=0,protect=False,s
     if review:
         torch.cuda.empty_cache()
         export(unit,seq,lib,ang,bind,m,skin,prev,dest,tick)
+        if line is not None:
+            from refine_thin import evaluate
+            before,after=evaluate(lib,seq,line["paths"],prev,dest)
+            if before!=line["before"]:raise ValueError("The reference region changed")
+            save(dest/"detail.json",dict(radius=line["radius"],before=before,after=after))
+            tick(after)
 
 
 if __name__=="__main__":
