@@ -122,6 +122,28 @@ $validator = 'D:/Develop/Rise of Rome/.tools/villager-qa/khronos/node_modules/gl
 [Кадр и сечения](../../assets/converted/reconstruction/villager-walk-arm-clearance/arm-comparison.png) · [Видео движения](../../assets/converted/reconstruction/villager-walk-arm-clearance/arm-comparison.mp4) · [Сводка проверки](baselines/villager_walk_arms.json)
 
 
+## Проверка повязки в движении
+
+Основа этого этапа — скелетная модель с исправленными подмышками и её отчёт `geometry.json`. Повязка и ноги входят в общую сетку. Для этого рига скрипт строит плавный переход от тазовых костей к каждой ноге и на RTX подбирает веса вершин по всем 45 фазам. Четыре кости повязки управляют складками. После экспорта Blender ищет сквозные пересечения несоседних треугольников по всей модели. В местах пересечений веса локально приближаются к плавной привязке, затем проверка повторяется.
+
+```powershell
+$cycle = 'assets/converted/reconstruction/villager-walk-cycle'
+$before = 'assets/converted/reconstruction/villager-walk-arm-clearance'
+$after = 'assets/converted/reconstruction/villager-walk-wrap-clearance'
+$blender = 'D:/Develop/Rise of Rome/.tools/villager-pixal3d/render/blender-4.5.9-windows-x64/blender.exe'
+$validator = 'D:/Develop/Rise of Rome/.tools/villager-qa/khronos/node_modules/gltf-validator'
+.\.venv\Scripts\python.exe tools/ror_reconstruction/fit_wrap.py $before $after --blender $blender
+& $blender --background --factory-startup --threads 4 --python-exit-code 1 --python tools/ror_reconstruction/audit_wrap_motion.py -- "$after/villager-rig.glb" "$before/rendered/render.json" "$after/motion-ms.json" --substeps 15 --require-clear
+.\.venv\Scripts\python.exe tools/ror_reconstruction/audit_export.py "$after/villager-rig.glb" "$after/khronos.json" --validator $validator
+& $blender --background --factory-startup --threads 4 --python-exit-code 1 --python tools/ror_reconstruction/render_rig.py -- $cycle $after
+& $blender --background --factory-startup --threads 4 --python-exit-code 1 --python tools/ror_reconstruction/audit_mesh.py -- $after "$after/geometry.json"
+.\.venv\Scripts\python.exe tools/ror_reconstruction/review_wrap.py $cycle $before $after
+```
+
+Для нового прогона выберите свободное имя папки `$after`. Сборка сохраняет GLB после проверки 45 ключевых и 315 промежуточных поз с допуском 0,001 мм, включая переход последней фазы к первой. В `motion.json` записаны все измерения и ошибка замыкания цикла. Дополнительная проверка с `--substeps 15` измеряет этот клип каждую миллисекунду и сохраняет 675 поз в `motion-ms.json`. Для сравнения с прежним отчётом и для шкалы на видео используется одинаковый для обеих моделей допуск 0,1 мм. Номера фаз идут от 0 до 44. Кружки спереди отмечают проекции точек пересечения в объёме. Камеры 24, 20 и 28 совпадают с проверкой рук.
+
+[Видео](../../assets/converted/reconstruction/villager-walk-wrap-clearance/wrap-comparison.mp4) · [Кадр](../../assets/converted/reconstruction/villager-walk-wrap-clearance/wrap-comparison.png) · [Сводка](baselines/villager_walk_wrap.json)
+
 ## Следующий объект
 
 Скопируйте пресет и задайте `--preset путь/к/объекту.json`. `--phase` выбирает другую фазу. Пресет описывает порядок ракурсов, размер холста, точку привязки, границы расчётного объёма в пикселях исходника и перевод в метры. Для другого объекта эти значения измеряются заново. Декодер покрывает использованный набор команд основного индексированного слоя DE 4.0X, в том числе в контейнере 4.2P. Для зданий, других форматов спрайтов и других анимаций параметры проверяются на их собственных кадрах.

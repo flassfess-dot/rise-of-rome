@@ -1,0 +1,223 @@
+{
+  "source_sha256": "bb7522ea690d7e052f449035c4ede158b4ba20bbca2e800a3581db7c9b573969",
+  "glb_sha256": "31e4b21822f8b977df197b9ad5ba2fe58f295358b0e5699efd5bf7c5c62922d6",
+  "phases": 45,
+  "directions": 32,
+  "meshes": 1,
+  "joints": 25,
+  "triangles": 36000,
+  "animation_channels": 26,
+  "identical_animation_keys_skeleton_and_atlas": true,
+  "validator": {
+    "version": "2.0.0-dev.3.10",
+    "errors": 0,
+    "warnings": 0
+  },
+  "before": {
+    "at_0_1_mm": {
+      "phases_with_cloth_leg_crossings": 21,
+      "pairs_by_phase": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        2,
+        8,
+        25,
+        38,
+        40,
+        29,
+        24,
+        26,
+        27,
+        27,
+        26,
+        22,
+        16,
+        14,
+        15,
+        15,
+        21,
+        16,
+        20,
+        10,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "midpoints_with_cloth_leg_crossings": 21
+    },
+    "at_0_001_mm": {
+      "samples": 360,
+      "keys": {
+        "all": {
+          "poses": 38,
+          "max_pairs": 448
+        },
+        "lower_body": {
+          "poses": 38,
+          "max_pairs": 448
+        },
+        "blue_leg": {
+          "poses": 22,
+          "max_pairs": 42
+        }
+      },
+      "cycle": {
+        "all": {
+          "poses": 307,
+          "max_pairs": 449
+        },
+        "lower_body": {
+          "poses": 307,
+          "max_pairs": 449
+        },
+        "blue_leg": {
+          "poses": 179,
+          "max_pairs": 43
+        }
+      },
+      "loop_error_m": 0.0
+    }
+  },
+  "after": {
+    "at_0_1_mm": {
+      "phases_with_cloth_leg_crossings": 0,
+      "pairs_by_phase": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "midpoints_with_cloth_leg_crossings": 0
+    },
+    "at_0_001_mm": {
+      "samples": 360,
+      "keys": {
+        "all": {
+          "poses": 0,
+          "max_pairs": 0
+        },
+        "lower_body": {
+          "poses": 0,
+          "max_pairs": 0
+        },
+        "blue_leg": {
+          "poses": 0,
+          "max_pairs": 0
+        }
+      },
+      "cycle": {
+        "all": {
+          "poses": 0,
+          "max_pairs": 0
+        },
+        "lower_body": {
+          "poses": 0,
+          "max_pairs": 0
+        },
+        "blue_leg": {
+          "poses": 0,
+          "max_pairs": 0
+        }
+      },
+      "loop_error_m": 0.0
+    }
+  },
+  "extra_check_1_ms": {
+    "samples": 675,
+    "plane_tolerance_m": 1e-06,
+    "cycle": {
+      "all": {
+        "poses": 0,
+        "max_pairs": 0
+      },
+      "lower_body": {
+        "poses": 0,
+        "max_pairs": 0
+      },
+      "blue_leg": {
+        "poses": 0,
+        "max_pairs": 0
+      }
+    },
+    "loop_vertex_error_m": 0.0
+  },
+  "registered_views": {
+    "pairs_per_model": 1440,
+    "before": {
+      "blue_iou": 0.8768451578827088,
+      "silhouette_iou": 0.9446641413277147
+    },
+    "after": {
+      "blue_iou": 0.8518300802323121,
+      "silhouette_iou": 0.9387345642959872
+    }
+  },
+  "arm_check": {
+    "phases_with_separate_left_and_right_arms": 45,
+    "min_gap_m_each_side_L_R": [
+      0.00747425130617425,
+      0.007421457644532801
+    ]
+  }
+}
