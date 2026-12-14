@@ -20,6 +20,9 @@ from refine_color import refine, sample_indices
 from refine_tune import quaternion_step
 from refine_subframe import subposes, affine, repair
 from refine_team import fix_platform, Clearance
+from refine_split import refine as densify, triangles
+from refine_rollback import blend_local, neighborhood
+from refine_consistency import conflicts
 from refine_fit import Skin
 
 
@@ -145,6 +148,51 @@ class GeometryTests(unittest.TestCase):
         np.testing.assert_allclose(p[[2,6],1],np.tile([-2.,0.,0.],(2,1)),atol=1.e-10)
         np.testing.assert_allclose(r[:,0],r[:,1],atol=1.e-10)
 
+    def test_edge_patterns_have_no_cracks(self):
+        mesh=trimesh.creation.icosphere(subdivisions=0)
+        edges=edge_faces(mesh.faces)
+        rng=np.random.default_rng(42)
+        for n in range(len(edges)+1):
+            chosen=rng.permutation(len(edges))[:n]
+            v,f=triangles(np.asarray(mesh.vertices),np.asarray(mesh.faces),edges,chosen)
+            output=trimesh.Trimesh(v,f,process=False)
+            self.assertTrue(output.is_volume)
+            self.assertEqual(len(f),len(mesh.faces)+2*n)
+            self.assertAlmostEqual(mesh.volume,output.volume)
+            self.assertEqual(mesh.euler_number,output.euler_number)
+
+    def test_skin_subdivision_preserves_motion(self):
+        mesh=trimesh.creation.icosphere(subdivisions=0,radius=4.)
+        skin=toy_skin()
+        skin.ids=np.tile(skin.ids,(3,1))
+        skin.weights=np.tile(skin.weights,(3,1))
+        updated,new=densify(mesh,skin,18,lambda _:None)
+        self.assertEqual(len(updated.vertices),30)
+        self.assertEqual(new.names,skin.names)
+        np.testing.assert_allclose(new.weights.sum(1),1)
+        self.assertTrue((new.weights>=0.).all())
+        posed=new.points(updated.vertices)
+        np.testing.assert_allclose(posed[:,:12],skin.points(mesh.vertices))
+        expected=np.einsum("tij,vj->tvi",skin.world[:,0],updated.vertices)
+        np.testing.assert_allclose(posed,expected,atol=1.e-10)
+
+    def test_local_revert_does_not_change_other_keys(self):
+        skin,baseline=toy_skin(),toy_skin()
+        baseline.pos+=2.
+        baseline.world=baseline.world[::-1]
+        mix=np.zeros(skin.pos.shape[:2])
+        mix[0,1]=1.
+        pose=blend_local(skin,baseline,mix)
+        np.testing.assert_allclose(pose.world[0,1],baseline.world[0,1],atol=1.e-10)
+        np.testing.assert_allclose(pose.pos[0,1],baseline.pos[0,1])
+        np.testing.assert_allclose(pose.world[mix==0],skin.world[mix==0])
+        np.testing.assert_allclose(pose.pos[mix==0],skin.pos[mix==0])
+
+    def test_neighborhood_cannot_jump_between_shells(self):
+        faces=np.array([[0,1,2],[1,2,3],[4,5,6]])
+        weight=neighborhood(faces,np.arange(7)==0)
+        np.testing.assert_allclose(weight[:,0],[1.,1.,1.,.75,0.,0.,0.])
+
     def test_platform_is_rigid_below_driver(self):
         skin=toy_skin()
         skin.names.append("Detail.Frame")
@@ -212,6 +260,18 @@ class CudaTests(unittest.TestCase):
         out,counts=repair(mesh,skin,lambda _:None)
         self.assertEqual(counts,[[0,0,0]])
         np.testing.assert_array_equal(out.vertices,mesh.vertices)
+
+    def test_source_disagreement_across_cameras(self):
+        cams=np.repeat(np.eye(3,4)[None],32,axis=0)
+        masks=np.zeros((32,15,15),bool)
+        masks[:,4,4]=True
+        masks[0,11,11]=True
+        masks[1:12,10,10]=True  # inside the one-pixel tolerance
+        rays,votes=conflicts(self.k,cams,masks,[0],20)
+        np.testing.assert_array_equal(rays,[[0,4,4],[0,11,11]])
+        np.testing.assert_array_equal(votes,[0,20])
+        _,empty=conflicts(self.k,cams,masks,[],20)
+        self.assertEqual(len(empty),0)
 
     def test_shared_atlas(self):
         src=np.zeros((16,16,3),np.uint8)

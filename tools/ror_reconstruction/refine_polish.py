@@ -51,7 +51,7 @@ def validate_parent(src,mesh,skin,scale):
         raise ValueError("Source animation differs from GLB")
 
 
-def trial(name,version,parent,steps,review,precise=False):
+def trial(name,version,parent,steps,review,precise=False,split=0):
     if steps<0 or (precise and steps==0):raise ValueError("Invalid pass length")
     start=time.monotonic()
     def tick(v):
@@ -69,9 +69,13 @@ def trial(name,version,parent,steps,review,precise=False):
     m=load_surface(src,seq.orbit.meters_per_pixel)
     skin=Skin.load(src/"skin.npz")
     validate_parent(src,m,skin,seq.orbit.meters_per_pixel)
+    if split:
+        from refine_split import refine
+        if split<1:raise ValueError("Positive subdivision budget required")
+        m,skin=refine(m,skin,split,tick)
     history=[]
     if steps:
-        m,skin,history=optimize(seq,m,skin,ang,tick,steps,polish=True,precise=precise)
+        m,skin,history=optimize(seq,m,skin,ang,tick,steps,polish=True,precise=precise,subdivided=bool(split))
         torch.cuda.empty_cache()
     from refine_subframe import repair
     m,contacts=repair(m,skin,tick)
@@ -79,7 +83,7 @@ def trial(name,version,parent,steps,review,precise=False):
     np.savez(dest/"surface.npz",v=m.vertices,f=m.faces)
     skin.save(dest/"skin.npz")
     save(dest/"history.json",history)
-    save(dest/"parent.json",dict(version=parent,hash=rec["hashes"]["walk.glb"],steps=steps,precise=precise))
+    save(dest/"parent.json",dict(version=parent,hash=rec["hashes"]["walk.glb"],steps=steps,precise=precise,split=split))
     if review:
         torch.cuda.empty_cache()
         export(unit,seq,lib,ang,bind,m,skin,prev,dest,tick)
@@ -96,8 +100,9 @@ if __name__=="__main__":
     parser.add_argument("--version",required=True)
     parser.add_argument("--parent",required=True)
     parser.add_argument("--steps",type=int,default=150)
+    parser.add_argument("--split",type=int,default=0,help="Maximum number of edge midpoints")
     parser.add_argument("--precise",action="store_true")
     parser.add_argument("--export",action="store_true")
     args=parser.parse_args()
     for name in args.names:
-        trial(name,args.version,args.parent,args.steps,args.export,args.precise)
+        trial(name,args.version,args.parent,args.steps,args.export,args.precise,args.split)

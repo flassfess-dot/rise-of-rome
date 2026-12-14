@@ -254,3 +254,38 @@ extern "C" __global__ void distance_cols(const int* rows,float* dest,int s) {
     }
     dest[j]=(inside?-1.f:1.f)*(sqrtf((float)best)-.5f);
 }
+// Source consistency diagnostic. A warp group searches along the source ray
+// and keeps its best possible support from all the OTHER original alpha masks.
+extern "C" __global__ void ray_conflict(const int* rays,const float* cams,const int* masks,
+    int* conflicts,int n,int s,int radius,int angles) {
+    int index=blockIdx.x;
+    if(index>=n)return;
+    const int* ray=rays+index*3;
+    int d=ray[0];
+    const float* b=cams+12*d;
+    float x=ray[2]-b[3],y=ray[1]-b[7];
+    P base={b[0]*x+b[4]*y,b[1]*x+b[5]*y,b[2]*x+b[6]*y};
+    int best=angles;
+    for(int z=threadIdx.x-radius;z<=radius;z+=blockDim.x){
+        P world=base+P{b[8],b[9],b[10]}*(float)z;
+        int misses=0;
+        for(int i=1;i<angles;i++) {
+            int v=(d+i)%angles;
+            const float* c=cams+12*v;
+            int u=(int)floorf(dotp(world,c)+.5f);
+            int w=(int)floorf(dotp(world,c+4)+.5f);
+            if(u<0||u>=s||w<0||w>=s||!masks[(v*s+w)*s+u])misses++;
+            if(misses>=best)break;
+        }
+        best=min(best,misses);
+    }
+    __shared__ int values[128];
+    int i=threadIdx.x;
+    values[i]=best;
+    __syncthreads();
+    for(int k=64;k;k/=2) {
+        if(i<k)values[i]=min(values[i],values[i+k]);
+        __syncthreads();
+    }
+    if(!i)conflicts[index]=values[0];
+}

@@ -21,7 +21,7 @@ def quaternion_step(v):
                         f*(x*z-y), f*(y*z+x), 1-f*(x*x+y*y)),dim=-1).reshape(*x.shape,3,3)
 
 
-def optimize(seq,mesh,skin,angle,tick,iterations=160,learn_rest=True,clearance=None,polish=False,precise=False):
+def optimize(seq,mesh,skin,angle,tick,iterations=160,learn_rest=True,clearance=None,polish=False,precise=False,subdivided=False):
     if iterations<1:raise ValueError("Positive iteration count required")
     model=Silhouettes(seq,angle,mesh)
     contacts=Contact(model)
@@ -155,6 +155,11 @@ def optimize(seq,mesh,skin,angle,tick,iterations=160,learn_rest=True,clearance=N
                          .13*smoothing+1.6*barrier+.9*t*bind_fold+.4*skin_reg)
             if precise:
                 regularizer=.50*regularizer+.95*barrier+.45*t*bind_fold
+            if subdivided:
+                upper=torch.maximum(1.82*rest_length,base_length*1.04*rest_length/lengths)
+                lower=torch.minimum(.54*rest_length,base_length*.96*rest_length/lengths)
+                violation=(distance-upper).relu()+(lower-distance).relu()
+                regularizer=regularizer+8.*violation.square().sum()
         if clearance is not None:
             regularizer=regularizer+min(1.,.1+2*frac)*clearance(xyz)
         if polish or frac>=.40:
@@ -169,7 +174,12 @@ def optimize(seq,mesh,skin,angle,tick,iterations=160,learn_rest=True,clearance=N
             if not np.isfinite(row["penalty"]):
                 raise ValueError("Nonfinite deformation")
             merit=row["mean"]-.000006*row["flips"]-.00012*min(contacts.peak,10)-.00000035*contacts.total
-            if polish:
+            if subdivided:
+                # The subsequent subframe pass can resolve isolated crossings.
+                # Preserve the input if no better stable geometry appears.
+                merit=row["mean"]-.00008*row["flips"]-.00005*contacts.peak-.000003*contacts.total
+                if it and row["max_stretch"]>history[0]["max_stretch"]*1.1:merit-=1.
+            elif polish:
                 merit-=.003*(contacts.peak>0)+.00003*contacts.peak
             elif frac<.40:merit-=1.
             if best is None or merit>best[0]:

@@ -37,6 +37,12 @@ def build(versions):
                       keys=r["registration"]["period"]*32,checks=r["checks"],
                       wheels=load("wheels.json"),detail=load("detail.json"),narrow=load("thin-region.json"),
                       separation=load("separation.json"),contacts=load("contacts.json"))
+            audit=ROOT/"consistency"/(key+".json")
+            data["conflict"]=None
+            if audit.is_file():
+                report=json.loads(audit.read_bytes())
+                if report["registration"]==r["registration"]:
+                    data["conflict"]=report["worst"]
             models[key].append(data)
 
     def issue_score(x):
@@ -68,6 +74,9 @@ def build(versions):
             note+=f' · мин. зазор между лошадьми {x["separation"]["min_gap_px"]:.2f} пикс.'
         if x["contacts"]:
             note+=f' Замер до правки сетки · максимум {x["contacts"][0][1]} пар на GPU'
+        if x["conflict"] and x["conflict"]["conflict_3"]:
+            z=x["conflict"]
+            note+=f' <a href="../consistency/{name}.json">Исходник D{z["direction"]:02} · фаза {1+z["phase"]} · расхождение {z["conflict_3"]} / {z["pixels"]} пикс.</a>'
         if note:note=f'<div class="note">{note}</div>'
         flag="risk" if x["peak_pairs"] else "pass"
         return f'''<tr class="{"alt" if alternate else "main"}"><td>{name}<small>{tag}</small></td>
@@ -118,6 +127,9 @@ def build(versions):
     «Низ» показывает нижнюю треть в двух профилях. RGB показывает среднюю ошибку цвета от 0 до 255
     на общих пикселях. В столбце «Пары» указаны пиковое число пересекающихся пар треугольников и
     доля отсчётов с пересечениями в Blender. На фазу приходится четыре отсчёта.
+    Для части носильщиков отдельно проверены исходники D00, D01, D16 и D31. Подпись «Исходник»
+    указывает на кадр с наибольшей долей пикселей, для которых на любой проверенной глубине
+    расходятся минимум три другие исходные маски при допуске в пиксель. Эти пиксели входят в IoU.
     Кнопки «До» и «После» открывают худший кадр соответствующей версии, «Контакт» показывает ближайшую
     целую фазу к пику пересечений. Подробные данные доступны в <a href="review.json">JSON</a>.</p></details>
     <details><summary>Без проверенной сборки · {len(pending)}</summary>{html.escape(', '.join(pending))}</details>
