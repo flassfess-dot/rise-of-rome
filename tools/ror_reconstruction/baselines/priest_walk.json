@@ -1,0 +1,73 @@
+{
+  "sheet": "SLP/u_all_priest_walkA_x4.slp",
+  "source_sha256": "9f43810dc97673b8d2190be358af02770d2243e557e4192c99811fd031bb9cd4",
+  "frame_ms": 13.333333333333334,
+  "stored_frames_per_direction": 45,
+  "distinct_phases": 40,
+  "view_phase_shift": 5,
+  "directions": 32,
+  "bind_phase": 10,
+  "elevation": 31,
+  "mesh_count": 1,
+  "triangles": 36000,
+  "texture_px": [
+    1024,
+    1024
+  ],
+  "joints": 62,
+  "cloth_controls": 40,
+  "clip": "Walk",
+  "channels": 124,
+  "keys_including_return": 41,
+  "duration_seconds": 0.5333333611488342,
+  "orbit_frames": 320,
+  "validator": {
+    "version": "2.0.0-dev.3.10",
+    "errors": 0,
+    "warnings": 0
+  },
+  "geometry": {
+    "glb_sha256": "f2c5df0de5b2a0c627de0169a8c08440a4e7f7d7730db89de7167a38764a04c8",
+    "blender": "4.5.9 LTS",
+    "topology": {
+      "weld_tolerance_decimal_places_m": 6,
+      "vertices_after_weld": 18000,
+      "component_vertices": [
+        18000
+      ],
+      "faces": 36000,
+      "boundary_edges": 0,
+      "edges_over_two_faces": 0,
+      "rest_area_under_1e-12_m2": 0
+    },
+    "joints": 62,
+    "frames": 40,
+    "samples": 640,
+    "substeps": 16,
+    "plane_tolerance_m": 1e-06,
+    "loop_error_m": 0.0,
+    "crook_length_range_m": 1.2259539392545094e-06,
+    "keys_with_crossings": 0,
+    "samples_with_crossings": 0,
+    "max_pairs": 0
+  },
+  "registered": {
+    "glb_sha256": "f2c5df0de5b2a0c627de0169a8c08440a4e7f7d7730db89de7167a38764a04c8",
+    "raw_frames": 1440,
+    "unique_pairs": 1280,
+    "mean_all_iou": 0.9300825348715359,
+    "mean_unique_iou": 0.9302440779774027,
+    "lower_image_iou": 0.9205813165266765,
+    "worst_iou": 0.8970459709840937,
+    "worst_phase": 39,
+    "worst_view": 10,
+    "worst_raw_index": 29,
+    "clipped": 0,
+    "alignment": {
+      "0": 0.6537681791756658,
+      "-5": 0.6717708244750153,
+      "5": 0.924824802090446
+    },
+    "repeat_max_mae": 0.002436423788265306
+  }
+}

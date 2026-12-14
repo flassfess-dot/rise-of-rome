@@ -55,7 +55,7 @@ def read_mesh(path):
 
 
 def write_rig(source, destination, names, parents, joints, tips, indices, weights, local_rotation,
-              root_positions, frame_ms):
+              root_positions, frame_ms, *, label="Villager", translations=None):
     tree, original = read_glb(source)
     binary = bytearray(original)
     mesh, = tree["meshes"]
@@ -90,8 +90,8 @@ def write_rig(source, destination, names, parents, joints, tips, indices, weight
     binds = np.tile(np.eye(4), (len(names), 1, 1))
     binds[:, :3, :3] = TO_GLTF @ orient
     binds[:, :3, 3] = joints @ TO_GLTF.T
-    nodes = [{"name": "Villager", "children": [1, 2]},
-             {"name": "Villager skin", "mesh": 0, "skin": 0}]
+    nodes = [{"name": label, "children": [1, 2]},
+             {"name": label+" skin", "mesh": 0, "skin": 0}]
     for j, name in enumerate(names):
         parent = parents[j]
         relative = binds[j] if parent < 0 else np.linalg.solve(binds[parent], binds[j])
@@ -102,12 +102,12 @@ def write_rig(source, destination, names, parents, joints, tips, indices, weight
             node["children"] = children
         nodes.append(node)
     tree["nodes"] = nodes
-    tree["scenes"] = [{"name": "Villager", "nodes": [0]}]
+    tree["scenes"] = [{"name": label, "nodes": [0]}]
     tree["scene"] = 0
-    tree["skins"] = [{"name": "Villager skeleton", "skeleton": 2,
+    tree["skins"] = [{"name": label+" skeleton", "skeleton": 2,
                       "joints": list(range(2, 2 + len(names))),
                       "inverseBindMatrices": add(np.linalg.inv(binds).transpose(0, 2, 1), "MAT4")}]
-    mesh["name"] = "Villager"
+    mesh["name"] = label
     times = np.arange(len(root_positions) + 1, dtype=np.float32) * np.float32(frame_ms / 1000)
     timeline = add(times, "SCALAR", bounds=True)
     clip = {"name": "Walk", "channels": [], "samplers": []}
@@ -126,6 +126,8 @@ def write_rig(source, destination, names, parents, joints, tips, indices, weight
     channel(0, "translation", root_positions @ TO_GLTF.T, "VEC3")
     for j, parent in enumerate(parents):
         base = TO_GLTF if parent < 0 else orient[parent].T
+        if translations is not None and parent >= 0:
+            channel(j, "translation", translations[:, j] @ orient[parent], "VEC3")
         rot = base @ local_rotation[:, j] @ orient[j]
         channel(j, "rotation", Rotation.from_matrix(rot).as_quat(), "VEC4")
     tree["animations"] = [clip]

@@ -24,7 +24,7 @@ def open_rig(binary, fps, base=1):
     mesh, = [o for o in scene.objects if o.type=="MESH"]
     if mesh.data.shape_keys or not any(m.type=="ARMATURE" and m.object==arm for m in mesh.modifiers):
         raise ValueError("The mesh must be deformed by its armature")
-    if len(arm.data.bones)!=25 or "Walk" not in bpy.data.actions:
+    if "Walk" not in bpy.data.actions:
         raise ValueError("Unexpected armature or missing animation")
     material, = mesh.data.materials
     texture, = [n for n in material.node_tree.nodes if n.type=="TEX_IMAGE"]
@@ -34,7 +34,10 @@ def open_rig(binary, fps, base=1):
     # glTF stores joint transforms; preserve the measured lengths for editing and overlays.
     with binary.open("rb") as stream:
         length=struct.unpack("<4s4I",stream.read(20))[3]
-        nodes=json.loads(stream.read(length))["nodes"]
+        data=json.loads(stream.read(length))
+        nodes=data["nodes"]
+        if len(arm.data.bones) != len(data["skins"][0]["joints"]):
+            raise ValueError("Unexpected armature size after import")
     bpy.context.view_layer.objects.active=arm
     bpy.ops.object.mode_set(mode="EDIT")
     for node in nodes:
@@ -72,8 +75,9 @@ def save_editable(binary, dest, n, dt):
     bpy.ops.wm.save_as_mainfile(filepath=str(dest))
 
 
-def render(cycle, binary, dest, probe):
-    prior=json.loads((cycle/"rendered"/"render.json").read_text(encoding="utf-8"))
+def render(cycle, binary, dest, probe, prior=None):
+    if prior is None:
+        prior=json.loads((cycle/"rendered"/"render.json").read_text(encoding="utf-8"))
     cfg=json.loads((cycle/"cycle-input.json").read_text(encoding="utf-8"))["preset"]
     n,dirs,dt=prior["frames"],prior["directions"],prior["frame_ms"]
     scene,mesh,arm=open_rig(binary,1000)
@@ -88,7 +92,7 @@ def render(cycle, binary, dest, probe):
         raise ValueError("The skinned mesh is not walking")
     _, take=game_camera(scene,Vector(prior["center_m"]),prior["character_height_m"],prior["elevation"],
                         (prior["width"],prior["height"]),prior["ortho_scale_m"])
-    phases=range(n) if not probe else (0,5,11,17,22,29,34,40,44)
+    phases=range(n) if not probe else ((0,5,11,17,22,29,34,40,44) if n==45 else [0,5,10,15,20,25,30,35,39])
     angles=range(dirs) if not probe else [(cfg["front_index"]+i*dirs//8)%dirs for i in range(8)]
     contact=[]
     bones=[]
@@ -119,8 +123,16 @@ def main():
     parser.add_argument("rig",type=Path)
     parser.add_argument("--out",type=Path)
     parser.add_argument("--probe",action="store_true")
+    parser.add_argument("--priest",action="store_true")
     args=parser.parse_args(sys.argv[sys.argv.index("--")+1:])
-    binary=(args.rig/"villager-rig.glb").resolve()
+    stem="priest-rig" if args.priest else "villager-rig"
+    binary=(args.rig/(stem+".glb")).resolve()
+    prior=None
+    if args.priest:
+        walk=json.loads((args.cycle/"aligned/cycle.json").read_bytes())
+        prior={k:walk[k] for k in ("frames","directions","frame_ms","elevation")}
+        prior.update(movie_fps=60, orbit_cycles=5, orbit_frames=320, width=592, height=864,
+                     center_m=[0.,0.,.885], character_height_m=1.77, ortho_scale_m=2.5596)
     target=(args.out or args.rig/"rendered").resolve()
     if target.exists():
         raise FileExistsError(f"Choose a fresh render destination: {target}")
@@ -129,10 +141,10 @@ def main():
         tmp=Path(tmp)
         stage=tmp/"images"
         stage.mkdir()
-        render(args.cycle.resolve(),binary,stage,args.probe)
+        render(args.cycle.resolve(),binary,stage,args.probe,prior)
         if not args.probe:
             info=json.loads((stage/"render.json").read_text(encoding="utf-8"))
-            blend=tmp/"villager-rig.blend"
+            blend=tmp/(stem+".blend")
             save_editable(binary,blend,info["frames"],info["frame_ms"])
             blend.replace(args.rig.resolve()/blend.name)
         stage.rename(target)

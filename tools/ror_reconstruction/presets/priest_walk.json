@@ -1,0 +1,26 @@
+{
+  "sheet": "SLP/u_all_priest_walkA_x4.slp",
+  "palette": "Palettes/01_units.pal",
+  "player_palette": "Palettes/playercolor_blue.pal",
+  "palette_id": 1,
+  "directions": 32,
+  "frames_per_direction": 45,
+  "front_index": 8,
+  "canvas_size": 224,
+  "anchor": [
+    112,
+    183
+  ],
+  "volume_min": [
+    -76,
+    -78,
+    -5
+  ],
+  "volume_max": [
+    76,
+    78,
+    215
+  ],
+  "ground_z": -1,
+  "meters_per_pixel": 0.011
+}
