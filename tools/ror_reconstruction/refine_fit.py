@@ -85,7 +85,9 @@ def fit(unit,mesh,clouds,bind,tick,horse=False):
             parents.extend([0,j,j+1])
             names.extend([f"{part}.{side}" for part in ("Thigh","Shin","Foot")])
     if horse:
-        for i,side in enumerate(("FL","HL","FR","HR")):
+        for i in range(tracks.shape[1]):
+            side=("FL","HL","FR","HR")[i%4]
+            if tracks.shape[1]>4:side=f"{1+i//4}.{side}"
             j=count+i*4
             parents.extend([0,j,j+1,j+2])
             names.extend([f"{part}.{side}" for part in ("Upper","Lower","Pastern","Hoof")])

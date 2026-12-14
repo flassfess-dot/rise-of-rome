@@ -12,9 +12,10 @@ from refine_source import split_blocks, PixelCentre
 from refine_shape import reduce_closed, ROOT
 from refine_legs import leg_transforms, skin_points
 from refine_wheels import periodic
-from refine_horse import transforms
+from refine_horse import transforms,team_tracks
 from refine_contours import Kernels, gpu, edge_faces
 from refine_contact import Contact, detect
+from refine_detail import thin_region
 from refine_color import refine, sample_indices
 from refine_tune import quaternion_step
 
@@ -50,6 +51,15 @@ class RegistrationTests(unittest.TestCase):
             self.assertLess(int(ids.max()),n)
             self.assertEqual(len(torch.unique(ids)),100)
 
+    def test_thin_mask_is_independent_of_predictions(self):
+        image=np.zeros((32,32),bool)
+        image[4:24,4:15]=True
+        image[12:14,14:28]=True
+        area=thin_region(image)
+        self.assertFalse(area[:,:17].any())
+        self.assertTrue(area[12:14,20:28].all())
+        self.assertFalse((area&~image).any())
+
     def test_grid_convention_does_not_move_pixels(self):
         sample=PixelCentre.__new__(PixelCentre)
         sample.orbit=SimpleNamespace(anchor=(6.5,7.5),canvas_size=16,frames_per_direction=1)
@@ -71,7 +81,7 @@ class GeometryTests(unittest.TestCase):
         self.assertEqual(len(edge_faces(result.faces))*2,len(result.faces)*3)
 
     def test_kinematics_and_bind_pose(self):
-        for count,segments,solver in [(2,3,leg_transforms),(4,4,transforms)]:
+        for count,segments,solver in [(2,3,leg_transforms),(4,4,transforms),(8,4,transforms)]:
             chain=np.zeros((3,count,segments+1,3))
             chain[:,:,:,2]=np.arange(segments+1)
             chain[1]=chain[1]@np.array([[1,0,0],[0,0,-1],[0,1,0]])
@@ -83,6 +93,18 @@ class GeometryTests(unittest.TestCase):
             xyz=skin_points(tips,ids,np.ones(ids.shape),joints,world,pos)
             np.testing.assert_allclose(xyz[0],tips)
             np.testing.assert_allclose(xyz,parent)
+
+    def test_dual_team_does_not_share_leg_centres(self):
+        tracks=np.zeros((3,4,5,3))
+        tracks[:,:,:,2]=np.arange(5)
+        tracks[:,:,:,0]=np.array([16.,16.,-16.,-16.])[None,:,None]
+        tracks[:,:,:,1]=np.array([-140.,-35.,-140.,-35.])[None,:,None]
+        team=team_tracks(tracks)
+        self.assertEqual(team.shape,(3,8,5,3))
+        self.assertTrue((team[:,:4,:,0]<0).all())
+        self.assertTrue((team[:,4:,:,0]>0).all())
+        self.assertEqual(len(np.unique(team[0,:,-1],axis=0)),8)
+        np.testing.assert_array_equal(np.diff(team,axis=2)[:,:4],np.diff(tracks,axis=2))
 
     def test_wheel_phase_has_direction(self):
         for spokes in [6,8]:

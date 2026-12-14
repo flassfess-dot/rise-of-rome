@@ -71,7 +71,7 @@ def wheel_mesh(name,metrics,bind):
     fraction=np.mean(metrics["coverage"])
     half_width=np.pi*23*fraction/count-.42
     if name=="scythed_chariot":
-        half_width=1.5+4.0*np.maximum(0,1-((rho-21)/15)**2)
+        half_width=1.25+3.1*np.maximum(0,1-((rho-21)/15)**2)
     spoke_width=1.25 if name=="chariot" else 1.65
     spoke=np.maximum.reduce([np.abs(rho*np.sin(a))-half_width,
                              np.abs(dx)-spoke_width,rho-(r-width*.55)])

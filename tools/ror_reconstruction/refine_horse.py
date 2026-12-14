@@ -53,7 +53,24 @@ def observe(pts,origin,side,front):
     return chain
 
 
+def team_tracks(base):
+    """Expand an observed gallop into the eight tracks visible on the double team."""
+    # Measured in the original x4 coordinates relative to the single-horse
+    # gait. The fore and hind pairs have different spacing in the sheet.
+    delta=np.array([[-48.,0.,-48.,-48.],[48.,48.,48.,0.]])
+    team=np.tile(base,(1,2,1,1))
+    team[:,:,:,0]+=delta.ravel()[None,:,None]
+    return team[:,[0,7,2,3,4,5,6,1]]
+
+
 def trajectories(clouds,name):
+    if name=="scythed_chariot":
+        # Use the phase-matched single horse as a kinematic prior. Both animals
+        # are then fitted independently to the target's 32 views at each step.
+        from refine_shape import prepare
+        _,seq,_,reference,*_=prepare("chariot",lambda _:None,True)
+        if seq.period!=len(clouds):raise ValueError("Incompatible team cycle")
+        return team_tracks(trajectories(reference,"chariot"))
     samples=np.array([[observe(pts,OFFSETS[name],side,front)
                        for side in (1,-1) for front in (True,False)] for pts in clouds])
     # Suppress single bad measurements (e.g. the far hoof behind a wheel).
@@ -76,7 +93,7 @@ def horse_weights(v,f,chain):
     a,b=np.r_[a,b,c],np.r_[b,c,a]
     graph=csr_matrix((np.linalg.norm(v[a]-v[b],axis=1),(a,b)),shape=(len(v),len(v)))
     seeds=cKDTree(v).query(chain[:,-1])[1]
-    if len(set(seeds))!=4: raise ValueError("Merged feet in bind pose")
+    if len(set(seeds))!=len(chain): raise ValueError("Merged feet in bind pose")
     geodesic=dijkstra(graph,directed=False,indices=seeds).T
     segments=np.diff(chain,axis=1)
     rel=v[:,None,None]-chain[None,:,:4]
@@ -101,8 +118,8 @@ def horse_weights(v,f,chain):
 def transforms(tracks,bind):
     direction=normalized(np.diff(tracks,axis=2))
     left=normalized(np.cross(direction,[1.,0,0]))
-    axes=np.stack((np.cross(left,direction),left,direction),axis=-1).reshape(len(tracks),16,3,3)
+    axes=np.stack((np.cross(left,direction),left,direction),axis=-1).reshape(len(tracks),-1,3,3)
     world=axes@axes[bind].transpose(0,2,1)
-    positions=tracks[:,:,:4].reshape(len(tracks),16,3)
-    tips=tracks[bind,:,1:].reshape(16,3)
+    positions=tracks[:,:,:4].reshape(len(tracks),-1,3)
+    tips=tracks[bind,:,1:].reshape(-1,3)
     return positions[bind],tips,world,positions

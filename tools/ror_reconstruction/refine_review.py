@@ -8,7 +8,7 @@ from collections import defaultdict
 
 from refine_source import ROOT, ASSETS, discover
 from refine_suite import verified
-from night_worker import save
+from night_worker import save,sha
 from night_batch import select
 
 
@@ -35,7 +35,7 @@ def build(versions):
                       samples=r["samples"],peak_pairs=r["max_pairs"],phase=r["peak"],
                       hits=r["hit_samples"],loop=r["loop_error"],topology=r["topology"],
                       keys=r["registration"]["period"]*32,checks=r["checks"],
-                      wheels=load("wheels.json"),detail=load("detail.json"))
+                      wheels=load("wheels.json"),detail=load("detail.json"),narrow=load("thin-region.json"))
             models[key].append(data)
 
     def issue_score(x):
@@ -54,6 +54,9 @@ def build(versions):
             ("compare.mp4","Видео"),("old-worst.png","До"),("worst.png","После"),("peak-nearest.png","Контакт"),
             ("walk.glb","GLB"),("report.json","JSON")] if (root/base/file).is_file() and (file!="peak-nearest.png" or x["peak_pairs"]))
         note=""
+        if x["narrow"] and x["narrow"]["summary"]["pixels"]:
+            z=x["narrow"]["summary"]
+            note=f'Тонкие области · полнота {z["before"]:.1%} → {z["after"]:.1%}'
         if x["detail"]:
             z=x["detail"]
             note=f'Тонкая линия · доля восстановленных пикселей {z["before"]["recall"]:.1%} → {z["after"]["recall"]:.1%}, IoU {z["after"]["iou"]:.1%}'
@@ -81,6 +84,12 @@ def build(versions):
     stamp=datetime.now().isoformat(" ",timespec="minutes")
     save(root/"review.json",dict(time=stamp,versions=versions,mean=mean,over99=passing,clear=clear,
                                 pending=pending,variants=dict(models)))
+    highlight=""
+    if (root/"highlights.mp4").is_file() and (root/"highlights.json").is_file():
+        reel=json.loads((root/"highlights.json").read_bytes())
+        if sha(root/"highlights.mp4")==reel["sha256"]:
+            highlight=f'<p><a href="highlights.mp4">Общий ролик · {reel["frames"]/reel["fps"]:.1f} с</a></p>'
+    queue='<a href="pixels_v3/index.html">Ход фоновой очереди</a>' if (root/"pixels_v3/index.html").is_file() else ""
     doc=f"""<!doctype html><html lang="ru"><meta charset="utf-8"><title>Контроль ходьбы</title>
     <style>body{{margin:3vw;background:#101722;color:#f3f6f7;font:15px/1.5 Segoe UI,sans-serif}}
     h1{{font-size:30px;margin:6px 0}}strong,.pass{{color:#81e7c4}}.risk{{color:#ffb786}}
@@ -91,8 +100,8 @@ def build(versions):
     th{{background:#213145;position:sticky;top:0}}td:first-child,td:last-child{{text-align:left}}
     .alt{{display:none;background:#172334}}#show:checked~table .alt{{display:table-row}}
     details{{margin:16px 0;max-width:1120px}}summary,label{{cursor:pointer}}</style>
-    <body><small>Срез на {stamp} · <a href="pixels_v3/index.html">Ход фоновой очереди</a></small>
-    <h1>Проверка моделей в движении</h1>
+    <body><small>Срез на {stamp} · {queue}</small>
+    <h1>Проверка моделей в движении</h1>{highlight}
     <section><div>Собрано<strong>{count} / {len(wanted)}</strong></div>
     <div>Среднее по готовым<strong>{mean:.2%}</strong></div>
     <div>Силуэт от 99% в среднем<strong>{passing} / {count}</strong></div>
