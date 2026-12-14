@@ -8,37 +8,11 @@ from tempfile import TemporaryDirectory
 import numpy as np
 from scipy import sparse
 from scipy.spatial import cKDTree
-from scipy.spatial.transform import Rotation
 import torch
 from torch.nn import functional as F
 
 from rig_data import QUANTIZATION
-from rig_gltf import TO_GLTF, accessor, read_glb, read_mesh
-
-
-def joint_frames(tree, data):
-    skin, = tree["skins"]
-    clip, = tree["animations"]
-    joints = skin["joints"]
-    parents = {child:parent for parent,node in enumerate(tree["nodes"]) for child in node.get("children",[])}
-    samplers = { (c["target"]["node"],c["target"]["path"]): clip["samplers"][c["sampler"]]
-                 for c in clip["channels"]}
-    count = len(accessor(tree,data,clip["samplers"][0]["input"]))-1
-    global_ = {}
-    for j in joints:
-        node=tree["nodes"][j]
-        transform=np.tile(np.eye(4),(count,1,1))
-        transform[:,:3,3]=node["translation"]
-        key=(j,"translation")
-        if key in samplers:
-            transform[:,:3,3]=accessor(tree,data,samplers[key]["output"])[:-1]
-        rotation=accessor(tree,data,samplers[j,"rotation"]["output"])[:-1]
-        transform[:,:3,:3]=Rotation.from_quat(rotation).as_matrix()
-        parent=parents.get(j)
-        global_[j]=global_[parent]@transform if parent in global_ else transform
-    bind_inv=accessor(tree,data,skin["inverseBindMatrices"]).reshape(-1,4,4).transpose(0,2,1)
-    tx=np.stack([global_[j] for j in joints],axis=1)@bind_inv[None]
-    return (TO_GLTF.T@tx[:,:,:3,:3]@TO_GLTF).astype(np.float32), (tx[:,:,:3,3]@TO_GLTF).astype(np.float32)
+from rig_gltf import joint_frames, accessor, read_glb, read_mesh
 
 
 def write_weights(source,destination,indices,weights):

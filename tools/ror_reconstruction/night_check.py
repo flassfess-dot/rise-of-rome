@@ -1,0 +1,39 @@
+"""Reload in Blender background mode. Never start a viewport or a GPU render."""
+from pathlib import Path
+import json
+import sys
+
+import bpy
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from audit_mesh import intersecting_pairs, topology
+from render_cycle import coordinates, set_time
+from render_rig import open_rig
+
+
+def inspect(folder, n, dt, steps):
+    scene, mesh, arm = open_rig(folder/"walk.glb", 1000)
+    mesh.data.calc_loop_triangles()
+    faces = np.array([tuple(t.vertices) for t in mesh.data.loop_triangles], dtype=np.int32)
+    welded, topo = topology(mesh, faces)
+    hits = []
+    for k in range(n*steps+1):
+        set_time(scene, k*dt/steps)
+        pts = coordinates(mesh.evaluated_get(bpy.context.evaluated_depsgraph_get()))
+        if not np.isfinite(pts).all():
+            raise ValueError("Invalid vertex coordinates")
+        if not k:
+            first = pts.copy()
+        if k == n*steps:
+            loop = float(np.max(np.linalg.norm(first-pts, axis=1)))
+            break
+        a, b = intersecting_pairs(pts, faces, welded, .000001)
+        hits.append(int(len(a)))
+    report = dict(topology=topo, bones=len(arm.data.bones), substeps=steps,
+                  loop_error_m=loop, crossing_pairs=hits)
+    (folder/"geometry.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+
+
+folder, frames, ms, samples = sys.argv[sys.argv.index("--")+1:]
+inspect(Path(folder), int(frames), float(ms), int(samples))

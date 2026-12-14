@@ -141,3 +141,28 @@ def save_glb(tree, binary, destination):
     content = (struct.pack("<4s4I", b"glTF", 2, 28 + len(header) + len(binary), len(header), 0x4E4F534A)
                + header + struct.pack("<II", len(binary), 0x004E4942) + binary)
     Path(destination).write_bytes(content)
+
+
+def joint_frames(tree, data):
+    skin, = tree["skins"]
+    clip, = tree["animations"]
+    joints = skin["joints"]
+    parents = {child:parent for parent,node in enumerate(tree["nodes"]) for child in node.get("children",[])}
+    samplers = { (c["target"]["node"],c["target"]["path"]): clip["samplers"][c["sampler"]]
+                 for c in clip["channels"]}
+    count = len(accessor(tree,data,clip["samplers"][0]["input"]))-1
+    global_ = {}
+    for j in joints:
+        node=tree["nodes"][j]
+        transform=np.tile(np.eye(4),(count,1,1))
+        transform[:,:3,3]=node["translation"]
+        key=(j,"translation")
+        if key in samplers:
+            transform[:,:3,3]=accessor(tree,data,samplers[key]["output"])[:-1]
+        rotation=accessor(tree,data,samplers[j,"rotation"]["output"])[:-1]
+        transform[:,:3,:3]=Rotation.from_quat(rotation).as_matrix()
+        parent=parents.get(j)
+        global_[j]=global_[parent]@transform if parent in global_ else transform
+    bind_inv=accessor(tree,data,skin["inverseBindMatrices"]).reshape(-1,4,4).transpose(0,2,1)
+    tx=np.stack([global_[j] for j in joints],axis=1)@bind_inv[None]
+    return (TO_GLTF.T@tx[:,:,:3,:3]@TO_GLTF).astype(np.float32), (tx[:,:,:3,3]@TO_GLTF).astype(np.float32)
