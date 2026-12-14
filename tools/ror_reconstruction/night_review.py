@@ -1,6 +1,7 @@
 """Measure and film the reloaded, skinned GLB with the same orthographic cameras."""
 from functools import lru_cache
 import json
+import os
 from pathlib import Path
 import subprocess
 
@@ -111,16 +112,24 @@ def audit(lib, seq, unit, folder, degrees, tick):
     return info, scores, data
 
 
-def movie(lib, seq, unit, folder, degrees, scores, data, tick, threads):
+def movie(lib, seq, unit, folder, degrees, scores, data, tick, threads, *, nvenc=False):
     # Seven longer views, then eight pages covering the entire orbit.
     tmp = folder/"building.mp4"
+    env = os.environ.copy()
+    if nvenc:
+        # Only the encoder gets access to the GPU.
+        env.pop("CUDA_VISIBLE_DEVICES", None)
+        codec = ["-c:v", "h264_nvenc", "-preset", "p4", "-tune", "hq", "-rc", "vbr",
+                 "-cq", "17", "-b:v", "0"]
+    else:
+        codec = ["-c:v", "libx264", "-threads", str(threads), "-preset", "veryfast", "-crf", "17"]
     cmd = ["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24",
            "-s", "1152x648", "-r", "30", "-i", "-", "-an", "-filter_threads", "1",
-           "-c:v", "libx264", "-threads", str(threads), "-preset", "veryfast", "-crf", "17",
+           *codec,
            "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(tmp)]
     n = seq.period
     count = 0
-    with subprocess.Popen(cmd, stdin=subprocess.PIPE) as encoder:
+    with subprocess.Popen(cmd, stdin=subprocess.PIPE, env=env) as encoder:
         for i, d in enumerate((12, 8, 0, 20, 24, 16, 10)):
             tick(f"Сравнение · {i+1}/7")
             frames = list(pairs(lib, seq, data, degrees, d))

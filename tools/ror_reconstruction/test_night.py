@@ -4,11 +4,11 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import json
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, call, patch
 
-from night_batch import cached, execute, lock, select
+from night_batch import COMPATIBLE_REPORTS, cached, execute, lock, read_stage, select
 from night_source import Unit
-from night_worker import PRODUCTS, save, sha
+from night_worker import PRODUCTS, encode, save, sha
 
 
 class NightQueue(unittest.TestCase):
@@ -43,6 +43,36 @@ class NightQueue(unittest.TestCase):
             self.assertFalse(cached(folder, dict(job, **{key: "changed"})))
         (folder/"comparison.mp4").write_bytes(b"short")
         self.assertFalse(cached(folder, job))
+
+    def test_progress_lock_and_recovery(self):
+        path = self.root/"progress.json"
+        with patch.object(Path, "read_bytes", side_effect=PermissionError()):
+            self.assertEqual(read_stage(path, "previous"), "previous")
+        old_replace = Path.replace
+        with patch.object(Path, "replace", side_effect=[PermissionError(), None]) as replace:
+            save(path, {"stage": "next"})
+            self.assertEqual(replace.call_count, 2)
+        old_replace(path.with_suffix(".tmp"), path)
+        self.assertEqual(read_stage(path, "previous"), "next")
+
+    def test_nvenc_fallback(self):
+        movie = Mock(side_effect=[BrokenPipeError(), 702])
+        with patch("builtins.print"):
+            self.assertEqual(encode(movie, True, "rig"), (702, "libx264"))
+        self.assertEqual(movie.call_args_list, [call("rig", nvenc=True), call("rig")])
+
+    def test_cpu_cache_survives_nvenc(self):
+        new, old = next(iter(COMPATIBLE_REPORTS.items()))
+        for name in PRODUCTS:
+            (self.root/name).write_bytes(b"fixture")
+        job = dict(code=old, source="v1", threads=2, samples=4)
+        save(self.root/"report.json", dict(**job, hashes={f: sha(self.root/f) for f in PRODUCTS}))
+        requested = dict(job, code=new, nvenc=True)
+        self.assertTrue(cached(self.root, requested))
+        self.assertFalse(cached(self.root, dict(requested, code="new-algorithm")))
+        self.assertFalse(cached(self.root, dict(requested, samples=16)))
+        (self.root/"walk.glb").write_bytes(b"broken")
+        self.assertFalse(cached(self.root, requested))
 
     def test_unavailable_source(self):
         args = SimpleNamespace(threads=1, force=False, samples=4)

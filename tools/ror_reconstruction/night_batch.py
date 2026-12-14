@@ -57,13 +57,31 @@ def version():
 def task_for(u, code, args):
     hashes = {p.name: sha(p) for p in (u.sheet, *u.palettes)}
     return dict(asdict(u), sheet=str(u.sheet), source=hashes, code=code, samples=args.samples,
-                threads=args.threads)
+                threads=args.threads, nvenc=getattr(args, "nvenc", False))
+
+
+# This exact transition changed only progress I/O and optional H.264
+# encoding. A verified CPU movie and its rig remain valid for either mode.
+COMPATIBLE_REPORTS = {
+    "e420d231bffe5da11ed4b0c7430b22361d291546fde0b206b7d4d31be210b93e":
+        "377b632b7e28b576eb18506a46eda860eb19938f807aba2e87cae5b978f66219",
+}
+
+
+def read_stage(progress, previous):
+    try:
+        return json.loads(progress.read_bytes())["stage"]
+    except (OSError, ValueError, KeyError, TypeError):
+        # The worker may be replacing this advisory file. Poll again later.
+        return previous
 
 
 def cached(folder, task):
     try:
         report = json.loads((folder/"report.json").read_bytes())
-        if not all(report[key] == value for key, value in task.items() if key != "threads"):
+        if report["code"] != task["code"] and COMPATIBLE_REPORTS.get(task["code"]) != report["code"]:
+            return False
+        if not all(report[key] == value for key, value in task.items() if key not in ("threads", "nvenc", "code")):
             return False
         return all(sha(folder/f) == report["hashes"][f] for f in PRODUCTS)
     except (OSError, KeyError, TypeError, ValueError):
@@ -84,7 +102,8 @@ def lock(root):
 def execute(args, chosen, root):
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
     job = dict(pid=os.getpid(), request=os.environ.get("ROR_START_ID"), run=stamp, queue=[u.name for u in chosen], total=len(chosen),
-               done=0, skipped=0, errors=0, status="Запуск", current="", threads=args.threads)
+               done=0, skipped=0, errors=0, status="Запуск", current="", threads=args.threads,
+               nvenc=getattr(args, "nvenc", False))
     code = version()
     for flag in ("pause", "stop"):
         (root/flag).unlink(missing_ok=True)
@@ -135,11 +154,10 @@ def execute(args, chosen, root):
                                            stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                                            env=dict(os.environ, PYTHONIOENCODING="utf-8"),
                                            creationflags=subprocess.BELOW_NORMAL_PRIORITY_CLASS)
+                last_stage = "Запуск обработки"
                 while process.poll() is None:
-                    progress = folder/"progress.json"
-                    stage = "Запуск обработки"
-                    if progress.exists():
-                        stage = json.loads(progress.read_bytes())["stage"]
+                    last_stage = read_stage(folder/"progress.json", last_stage)
+                    stage = last_stage
                     if (root/"pause").exists():
                         stage = "Пауза · после текущего этапа"
                     if (root/"stop").exists():
@@ -210,6 +228,7 @@ def main():
     parser.add_argument("--limit", type=int)
     parser.add_argument("--threads", type=int, choices=[1, 2, 4], default=2)
     parser.add_argument("--samples", type=int, choices=[1, 2, 4, 8, 16], default=4)
+    parser.add_argument("--nvenc", action="store_true", help="Use NVIDIA H.264 with automatic CPU fallback")
     parser.add_argument("--allow-sleep", action="store_true")
     parser.add_argument("--force", action="store_true")
     parser.add_argument("--assets", type=Path, default=ASSETS)

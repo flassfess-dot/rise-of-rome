@@ -20,8 +20,16 @@ PRODUCTS = ("walk.glb", "comparison.mp4", "worst.png", "geometry.json", "measure
 def save(path, data):
     text = json.dumps(data, ensure_ascii=False, indent=2, allow_nan=False)
     swap = path.with_suffix(".tmp")
-    swap.write_text(text, encoding="utf-8")
-    swap.replace(path)
+    for attempt in range(6):
+        try:
+            swap.write_text(text, encoding="utf-8")
+            swap.replace(path)
+            return
+        except PermissionError:
+            # Even an atomic rename may collide with a Windows reader.
+            if attempt == 5:
+                raise
+            time.sleep(.025 * 2**attempt)
 
 
 def sha(path):
@@ -72,6 +80,16 @@ def warnings(stats):
     return messages
 
 
+def encode(movie, nvenc, *args):
+    if nvenc:
+        try:
+            print("Encoding H.264 on NVIDIA NVENC", flush=True)
+            return movie(*args, nvenc=True), "h264_nvenc"
+        except (OSError, RuntimeError, subprocess.SubprocessError, ValueError) as exc:
+            print(f"NVENC failed: {exc}. Retrying video on CPU.", flush=True)
+    return movie(*args), "libx264"
+
+
 def run(folder):
     task = json.loads((folder/"task.json").read_bytes())
     root = folder.parents[2]
@@ -87,7 +105,10 @@ def run(folder):
         if (root/"stop").exists():
             sys.exit(75)
         print(f"{time.monotonic()-started:6.1f}  {stage}", flush=True)
-        save(folder/"progress.json", dict(stage=stage))
+        try:
+            save(folder/"progress.json", dict(stage=stage))
+        except PermissionError as exc:
+            print(f"Skipped progress update: {exc}", flush=True)
 
     tick("Чтение спрайтов")
     from audit_export import validate
@@ -113,8 +134,9 @@ def run(folder):
     info, scores, data = audit(lib, seq, unit, folder, meta["angle"], tick)
     peak = hits.index(max(hits))/task["samples"]
     issue_sheet(lib, seq, folder, meta["angle"], scores, data, peak)
-    length = movie(lib, seq, unit, folder, meta["angle"], scores, data, tick, threads)
-    stats = dict(**info, **meta, **geometry, extra=seq.extra, period=seq.period, shift=seq.shift,
+    length, codec = encode(movie, task.get("nvenc", False), lib, seq, unit, folder,
+                           meta["angle"], scores, data, tick, threads)
+    stats = dict(**info, **meta, **geometry, encoder=codec, extra=seq.extra, period=seq.period, shift=seq.shift,
                  offset_scores=seq.offset_scores, max_pairs=max(hits), peak=peak, video_frames=length,
                  validator_errors=checks["numErrors"], validator_warnings=checks["numWarnings"],
                  seconds=round(time.monotonic()-started, 1), affinity=mask)
