@@ -55,6 +55,10 @@ def enlarge(net, views, count, folder):
 def observe(assets, output, weights):
     orbit = Orbit.load(HERE/"presets/priest_walk.json")
     dt = timing(assets, orbit)
+    observe_sheet(assets, output, weights, orbit, dt)
+
+
+def observe_sheet(assets, output, weights, orbit, dt):
     config = {"version": 1, "preset": json.loads(json.dumps(asdict(orbit))), "frame_ms": dt,
               "weights_sha256": WEIGHTS_SHA256, "target_faces": 36000,
               "input_sha256": {file: sha256(assets/file) for file in

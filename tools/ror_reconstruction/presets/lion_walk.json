@@ -1,0 +1,26 @@
+{
+  "sheet": "SLP/a_all_lion_walkA_x4.SLP",
+  "palette": "Palettes/01_units.pal",
+  "player_palette": "Palettes/playercolor_blue.pal",
+  "palette_id": 1,
+  "directions": 32,
+  "frames_per_direction": 30,
+  "front_index": 8,
+  "canvas_size": 360,
+  "anchor": [
+    180,
+    214
+  ],
+  "volume_min": [
+    -68,
+    -136,
+    -5
+  ],
+  "volume_max": [
+    68,
+    182,
+    154
+  ],
+  "ground_z": -1,
+  "meters_per_pixel": 0.011
+}

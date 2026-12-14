@@ -67,8 +67,10 @@ def save_editable(binary, dest, n, dt):
         if area.type=="VIEW_3D":
             space=area.spaces.active
             space.shading.color_type="TEXTURE"
+            if binary.stem=="lion-rig":
+                space.shading.light="FLAT"
             space.overlay.show_floor=False
-            space.region_3d.view_distance=3.0
+            space.region_3d.view_distance=3.7 if binary.stem=='lion-rig' else 3.0
             space.region_3d.view_location=(0,0,.87)
             space.region_3d.view_rotation=Vector((-1,1,-.60)).to_track_quat("-Z","Y")
     bpy.context.preferences.filepaths.save_version=0
@@ -92,7 +94,14 @@ def render(cycle, binary, dest, probe, prior=None):
         raise ValueError("The skinned mesh is not walking")
     _, take=game_camera(scene,Vector(prior["center_m"]),prior["character_height_m"],prior["elevation"],
                         (prior["width"],prior["height"]),prior["ortho_scale_m"])
-    phases=range(n) if not probe else ((0,5,11,17,22,29,34,40,44) if n==45 else [0,5,10,15,20,25,30,35,39])
+    if prior.get("lion_baked"):
+        scene.display.shading.light="FLAT"
+        scene.view_settings.view_transform="Standard"
+        scene.view_settings.exposure=0
+    phases=range(n)
+    if probe:
+        samples={45:(0,5,11,17,22,29,34,40,44),40:(0,5,10,15,20,25,30,35,39)}
+        phases=samples.get(n,range(0,n,max(1,n//10)))
     angles=range(dirs) if not probe else [(cfg["front_index"]+i*dirs//8)%dirs for i in range(8)]
     contact=[]
     bones=[]
@@ -123,16 +132,21 @@ def main():
     parser.add_argument("rig",type=Path)
     parser.add_argument("--out",type=Path)
     parser.add_argument("--probe",action="store_true")
-    parser.add_argument("--priest",action="store_true")
+    units=parser.add_mutually_exclusive_group()
+    units.add_argument("--priest",action="store_true")
+    units.add_argument("--lion",action="store_true")
     args=parser.parse_args(sys.argv[sys.argv.index("--")+1:])
-    stem="priest-rig" if args.priest else "villager-rig"
+    stem="lion-rig" if args.lion else "priest-rig" if args.priest else "villager-rig"
     binary=(args.rig/(stem+".glb")).resolve()
     prior=None
-    if args.priest:
+    if args.priest or args.lion:
         walk=json.loads((args.cycle/"aligned/cycle.json").read_bytes())
         prior={k:walk[k] for k in ("frames","directions","frame_ms","elevation")}
         prior.update(movie_fps=60, orbit_cycles=5, orbit_frames=320, width=592, height=864,
                      center_m=[0.,0.,.885], character_height_m=1.77, ortho_scale_m=2.5596)
+        if args.lion:
+            prior.update(lion_baked=True,orbit_frames=300,orbit_cycles=5,width=864,height=864,center_m=[0.,0.,.61],
+                         character_height_m=1.27,ortho_scale_m=3.96)
     target=(args.out or args.rig/"rendered").resolve()
     if target.exists():
         raise FileExistsError(f"Choose a fresh render destination: {target}")
