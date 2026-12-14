@@ -126,6 +126,14 @@ class RegistrationTests(unittest.TestCase):
             copy[k]=np.zeros(1)
             with self.assertRaises(ValueError):check_equal(data,copy)
 
+    def test_issue_reel_wraps_to_direction_31_and_keeps_complete_cycles(self):
+        from refine_highlights import ranges_for
+        data=dict(after=dict(view=0),registration=dict(period=45),
+                  video=dict(frames=180,starts={"31":135,"0":0,"1":90}))
+        self.assertEqual(ranges_for(data,[],True),[(0,90,0),(90,135,1),(135,180,31)])
+        data["video"]["frames"]-=1
+        with self.assertRaises(ValueError):ranges_for(data,[],True)
+
     def test_subsampling_above_float_precision(self):
         for n in [16777220,33554432,33554436]:
             ids=sample_indices(n,100,"cpu")

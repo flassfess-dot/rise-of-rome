@@ -145,6 +145,22 @@ def build(versions,candidates=(),batch=None):
         reel=json.loads((root/"highlights.json").read_bytes())
         if sha(root/"highlights.mp4")==reel["sha256"]:
             highlight=f'<p><a href="highlights.mp4">Общий ролик · {reel["frames"]/reel["fps"]:.1f} с</a></p>'
+    if (root/"issues.mp4").is_file() and (root/"issues.json").is_file():
+        reel=json.loads((root/"issues.json").read_bytes())
+        if sha(root/"issues.mp4")==reel["sha256"]:
+            markers=[]
+            for item in reel["chapters"]:
+                n=item.get("worst_frame")
+                if n is None:continue
+                second=n/reel["fps"]
+                key=item["case"]
+                when=int(second)
+                markers.append(f'<a href="issues.mp4#t={max(0.,second-.5):.2f}">'
+                               f'{when//60}:{when%60:02} · {html.escape(key)} · D{item["view"]:02}</a>')
+            highlight+=f'<details><summary>Проблемные места · {len(markers)} моделей</summary>'
+            highlight+=f'<p><a href="issues.mp4">Весь ролик · {reel["frames"]/reel["fps"]:.1f} с</a></p>'
+            highlight+='<p>Худший ракурс и два соседних. Ссылки открывают видео за полсекунды до худшей позы. '
+            highlight+='Метки указывают время этой позы в конкретном варианте модели.</p>'+"<br>".join(markers)+"</details>"
     queue='<a href="pixels_v3/index.html">Ход фоновой очереди</a>' if (root/"pixels_v3/index.html").is_file() else ""
     if batch is not None:
         if not re.fullmatch(r"[a-z0-9_]+",batch):raise ValueError(batch)
