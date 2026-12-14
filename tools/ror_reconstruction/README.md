@@ -144,6 +144,27 @@ $validator = 'D:/Develop/Rise of Rome/.tools/villager-qa/khronos/node_modules/gl
 
 [Видео](../../assets/converted/reconstruction/villager-walk-wrap-clearance/wrap-comparison.mp4) · [Кадр](../../assets/converted/reconstruction/villager-walk-wrap-clearance/wrap-comparison.png) · [Сводка](baselines/villager_walk_wrap.json)
 
+## Посадка заднего края повязки
+
+В предыдущем экспорте левое бедро оттягивало подол назад. Этап использует обе предыдущие модели и облака точек, восстановленные из 32 ракурсов игры. Скрипт перераспределяет нагрузку между бёдрами и подбирает веса на всех 45 фазах с учётом заднего контура и изгиба ткани. В местах, где Blender обнаружил пересечения, он локально возвращает часть исходной привязки. Сетка, атлас, скелет и ключи остаются прежними. Повязка по-прежнему входит в общую сетку персонажа.
+
+Ниже используются значения `$cycle`, `$before`, `$after`, `$blender` и `$validator` из предыдущего раздела. Задайте для `$drape` новую папку.
+
+```powershell
+$drape = 'assets/converted/reconstruction/villager-walk-drape'
+$surfaces = '.tools/ror_reconstruction/rig-observations/surfaces.npz'
+.\.venv\Scripts\python.exe tools/ror_reconstruction/fit_drape.py $before $after $surfaces $drape --blender $blender
+& $blender --background --factory-startup --threads 4 --python-exit-code 1 --python tools/ror_reconstruction/audit_wrap_motion.py -- "$drape/villager-rig.glb" "$after/rendered/render.json" "$drape/motion-ms.json" --substeps 15 --require-clear
+.\.venv\Scripts\python.exe tools/ror_reconstruction/audit_export.py "$drape/villager-rig.glb" "$drape/khronos.json" --validator $validator
+& $blender --background --factory-startup --threads 4 --python-exit-code 1 --python tools/ror_reconstruction/render_rig.py -- $cycle $drape
+& $blender --background --factory-startup --threads 4 --python-exit-code 1 --python tools/ror_reconstruction/audit_mesh.py -- $drape "$drape/geometry.json"
+.\.venv\Scripts\python.exe tools/ror_reconstruction/review_drape.py $cycle $after $drape
+```
+
+Контур измеряется на 13 высотах от 0,55 до 0,85 м. Для каждого уровня берётся 99-й перцентиль координаты Y синих точек в полосе ±25 мм. Среднее абсолютное расхождение с игровой реконструкцией снизилось с 20,6 до 9,5 мм. В фазе 22 оно уменьшилось с 27,7 до 4,9 мм. Это оценка по силуэтам в масштабе модели. Проверка 675 поз с шагом в 1 мс не обнаружила сквозных пересечений. При объединении вершин с округлением до 1 мкм у обеих версий остаются два ребра с более чем двумя смежными гранями.
+
+[Видео](../../assets/converted/reconstruction/villager-walk-drape/drape-comparison.mp4) · [Фаза 22](../../assets/converted/reconstruction/villager-walk-drape/drape-comparison.png) · [Сводка](baselines/villager_walk_drape.json)
+
 ## Следующий объект
 
 Скопируйте пресет и задайте `--preset путь/к/объекту.json`. `--phase` выбирает другую фазу. Пресет описывает порядок ракурсов, размер холста, точку привязки, границы расчётного объёма в пикселях исходника и перевод в метры. Для другого объекта эти значения измеряются заново. Декодер покрывает использованный набор команд основного индексированного слоя DE 4.0X, в том числе в контейнере 4.2P. Для зданий, других форматов спрайтов и других анимаций параметры проверяются на их собственных кадрах.
