@@ -62,7 +62,7 @@ def build(versions,candidates=(),batch=None):
                       hits=r["hit_samples"],loop=r["loop_error"],topology=r["topology"],
                       keys=r["registration"]["period"]*32,checks=r["checks"],
                       wheels=load("wheels.json"),detail=load("detail.json"),narrow=load("thin-region.json"),
-                      separation=load("separation.json"),contacts=load("contacts.json"))
+                      separation=load("separation.json"),contacts=load("contacts.json"),islands=load("islands.json"))
             audit=ROOT/"consistency"/(key+".json")
             data["conflict"]=None
             if audit.is_file():
@@ -112,6 +112,9 @@ def build(versions,candidates=(),batch=None):
         if x["conflict"] and x["conflict"]["conflict_3"]:
             z=x["conflict"]
             note+=f' <a href="../consistency/{name}.json">Исходник D{z["direction"]:02} · фаза {1+z["phase"]} · расхождение {z["conflict_3"]} / {z["pixels"]} пикс.</a>'
+        if x["islands"]:
+            n=sum(bool(part["removed"]) for part in x["islands"])
+            note+=f' <a href="{base}islands.json">Убрано фрагментов · {n} из {len(x["islands"])}</a>'
         if x["carried"]:
             z=x["carried"]
             note+=f' Корзина · пик пересечений с телом {z["max_pairs"][1]} · внутри {z["max_pairs"][2]}'

@@ -51,7 +51,7 @@ def validate_parent(src,mesh,skin,scale):
         raise ValueError("Source animation differs from GLB")
 
 
-def trial(name,version,parent,steps,review,precise=False,split=0,protect=False,settle=False,folds=False):
+def trial(name,version,parent,steps,review,precise=False,split=0,protect=False,settle=False,folds=False,islands=False):
     if settle:precise=True
     if steps<0 or (precise and steps==0):raise ValueError("Invalid pass length")
     start=time.monotonic()
@@ -75,6 +75,12 @@ def trial(name,version,parent,steps,review,precise=False,split=0,protect=False,s
         if steps or split:raise ValueError("Use the dedicated basket solver for silhouette fitting")
         basket=json.loads((src/"basket.json").read_bytes())
         save(dest/"basket.json",basket)
+    if islands:
+        from refine_islands import prune
+        if steps or split or basket:raise ValueError("Isolate component removal in its own pass")
+        m,skin,detail=prune(seq,ang,m,skin)
+        save(dest/"islands.json",detail)
+        tick(("shells",detail))
     if split:
         from refine_split import refine
         if split<1:raise ValueError("Positive subdivision budget required")
@@ -104,7 +110,7 @@ def trial(name,version,parent,steps,review,precise=False,split=0,protect=False,s
     np.savez(dest/"surface.npz",v=m.vertices,f=m.faces)
     skin.save(dest/"skin.npz")
     save(dest/"history.json",history)
-    save(dest/"parent.json",dict(version=parent,hash=rec["hashes"]["walk.glb"],steps=steps,precise=precise,split=split,protect=protect,settle=settle,folds=folds))
+    save(dest/"parent.json",dict(version=parent,hash=rec["hashes"]["walk.glb"],steps=steps,precise=precise,split=split,protect=protect,settle=settle,folds=folds,islands=islands))
     if review:
         torch.cuda.empty_cache()
         export(unit,seq,lib,ang,bind,m,skin,prev,dest,tick)
@@ -123,10 +129,11 @@ if __name__=="__main__":
     parser.add_argument("--steps",type=int,default=150)
     parser.add_argument("--split",type=int,default=0,help="Maximum number of edge midpoints")
     parser.add_argument("--protect",action="store_true",help="Restore clean motion locally before export")
+    parser.add_argument("--islands",action="store_true",help="Audit disconnected fragments with --steps 0")
     parser.add_argument("--folds",action="store_true",help="Local skin and surface fairing after contact correction")
     parser.add_argument("--settle",action="store_true",help="Small final corrections to an already fitted pose")
     parser.add_argument("--precise",action="store_true")
     parser.add_argument("--export",action="store_true")
     args=parser.parse_args()
     for name in args.names:
-        trial(name,args.version,args.parent,args.steps,args.export,args.precise,args.split,args.protect,args.settle,args.folds)
+        trial(name,args.version,args.parent,args.steps,args.export,args.precise,args.split,args.protect,args.settle,args.folds,args.islands)

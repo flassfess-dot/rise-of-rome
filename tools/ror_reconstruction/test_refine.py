@@ -193,6 +193,34 @@ class GeometryTests(unittest.TestCase):
         np.testing.assert_array_equal(ids,[[0,2,1,3]])
         self.assertAlmostEqual(w.sum(),1.)
 
+    def test_small_shell_needs_background_evidence(self):
+        from refine_islands import reject
+        def case(a,b,c):return reject(dict(supported=a,background=b,visible=c))
+        self.assertTrue(case(2,1040,1042))
+        self.assertTrue(case(0,4,5))
+        self.assertFalse(case(0,0,0))
+        self.assertFalse(case(1,34,35))
+        self.assertFalse(case(3,1040,1043))
+        self.assertFalse(case(0,5,165))
+
+    def test_pruning_preserves_animation_and_protects_small_detail(self):
+        from refine_islands import groups,subset
+        large=trimesh.creation.icosphere(subdivisions=0)
+        vertices=np.array([[0.,0.,0.],[1,0,0],[0,1,0],[0,0,1]])
+        tiny=trimesh.convex.convex_hull(vertices).apply_translation([5.,1.,0.])
+        mesh=trimesh.util.concatenate((large,tiny))
+        skin=toy_skin()
+        skin.ids=np.tile(skin.ids,(4,1))
+        skin.weights=np.tile(skin.weights,(4,1))
+        parts=groups(mesh,skin)
+        self.assertEqual(len(parts),1)
+        result,rig=subset(mesh,skin,parts)
+        np.testing.assert_array_equal(result.faces,large.faces)
+        np.testing.assert_allclose(rig.points(result.vertices),skin.points(mesh.vertices)[:,:12])
+        with self.assertRaises(ValueError):subset(mesh,skin,[np.array([0,2])])
+        skin.names[-1]="Detail.Fine"
+        self.assertFalse(groups(mesh,skin))
+
     def test_holes_survive_reduction(self):
         ROOT.mkdir(exist_ok=True,parents=True)
         surface=trimesh.creation.torus(major_radius=3.,minor_radius=.4)
