@@ -1,0 +1,206 @@
+// Orthographic visibility and contour pressure in source pixel units.
+// Inputs are contiguous CUDA float/int tensors passed by refine_contours.py.
+struct P {
+    float x,y,z;
+    __device__ P operator-(P a) const {return {x-a.x,y-a.y,z-a.z};}
+    __device__ P operator+(P a) const {return {x+a.x,y+a.y,z+a.z};}
+    __device__ P operator*(float s) const {return {x*s,y*s,z*s};}
+};
+__device__ float dotp(P v,const float* b) {
+    return v.x*b[0]+v.y*b[1]+v.z*b[2]+b[3];
+}
+__device__ float cross2(P a,P b){return a.x*b.y-a.y*b.x;}
+extern "C" __global__ void project(const P* xyz,const float* cams,P* uv,int n) {
+    int i=blockDim.x*blockIdx.x+threadIdx.x;
+    if(i>=n)return;
+    const float* b=cams+12*blockIdx.y;
+    P v=xyz[blockIdx.z*n+i];
+    uv[(blockIdx.z*gridDim.y+blockIdx.y)*n+i]={dotp(v,b),dotp(v,b+4),dotp(v,b+8)};
+}
+extern "C" __global__ void depth(const P* uv,const int* faces,unsigned* zbuf,int n,int nf,int s) {
+    int i=blockDim.x*blockIdx.x+threadIdx.x;
+    if(i>=nf)return;
+    int j=blockIdx.z*gridDim.y+blockIdx.y;
+    uv+=j*n;
+    zbuf+=j*s*s;
+    faces+=i*3;
+    P a=uv[faces[0]],b=uv[faces[1]],c=uv[faces[2]];
+    float det=cross2(b-a,c-a);
+    if(fabsf(det)<1e-8f)return;
+    int x0=max(0,(int)ceilf(fminf(a.x,fminf(b.x,c.x))));
+    int x1=min(s-1,(int)floorf(fmaxf(a.x,fmaxf(b.x,c.x))));
+    int y0=max(0,(int)ceilf(fminf(a.y,fminf(b.y,c.y))));
+    int y1=min(s-1,(int)floorf(fmaxf(a.y,fmaxf(b.y,c.y))));
+    b=b-a;c=c-a;
+    for(int y=y0;y<=y1;y++)for(int x=x0;x<=x1;x++){
+        P q={x-a.x,y-a.y,0.f};
+        float u=cross2(q,c)/det,v=cross2(b,q)/det;
+        if(u>=-1e-5f&&v>=-1e-5f&&u+v<=1.00001f)
+            atomicMax(zbuf+y*s+x,__float_as_uint(2048.f+a.z+u*b.z+v*c.z));
+    }
+}
+__device__ void add(P* dest,P a) {
+    atomicAdd(&dest->x,a.x);atomicAdd(&dest->y,a.y);atomicAdd(&dest->z,a.z);
+}
+extern "C" __global__ void contour(const P* uv,const int* edges,const float* cams,
+    const unsigned* zbuf,const float* sdf,P* grad,int n,int ne,int s,float limit,float fine) {
+    int i=blockDim.x*blockIdx.x+threadIdx.x;
+    if(i>=ne)return;
+    int j=blockIdx.z*gridDim.y+blockIdx.y;
+    uv+=j*n;zbuf+=j*s*s;sdf+=j*s*s;edges+=4*i;grad+=blockIdx.z*n;
+    P a=uv[edges[0]],b=uv[edges[1]],e=b-a;
+    float first=cross2(e,uv[edges[2]]-a),second=cross2(e,uv[edges[3]]-a);
+    if(first*second>=0.f)return;
+    float len=sqrtf(e.x*e.x+e.y*e.y);
+    if(len<.01f)return;
+    // Both opposite vertices project on the interior side of this edge.
+    float nx=copysignf(1.f,first)*e.y/len,ny=-copysignf(1.f,first)*e.x/len;
+    int samples=min(128,(int)ceilf(len*1.35f));
+    float l=0.f,r=0.f;
+    for(int k=0;k<samples;k++) {
+        float t=(k+.5f)/samples;
+        P p=a+e*t;
+        if(p.x<1.6f||p.y<1.6f||p.x>=s-2.6f||p.y>=s-2.6f)continue;
+        int outside=int(p.y+.5f+.81f*ny)*s+int(p.x+.5f+.81f*nx);
+        if(zbuf[outside])continue;
+        int mid=int(p.y+.5f)*s+int(p.x+.5f);
+        if(__uint_as_float(zbuf[mid])>p.z+2051.f)continue;
+        int x=int(p.x),y=int(p.y);
+        float h=p.x-x,v=p.y-y;
+        const float* q=sdf+y*s+x;
+        float delta=((1-h)*q[0]+h*q[1])*(1-v)+v*((1-h)*q[s]+h*q[s+1]);
+        float weight=fmaxf(-limit,fminf(limit,delta))*len/samples;
+        weight*=1.f-.86f*fine;
+        l+=weight*(1-t);r+=weight*t;
+    }
+    // A resampled distance field rounds off sharp corners. Once the gross
+    // motion agrees, penalise missing or extra samples at native positions.
+    if(fine>0.f && len<40.f) {
+        int x0=max(0,(int)ceilf(fminf(a.x,b.x)-1.2f));
+        int x1=min(s-1,(int)floorf(fmaxf(a.x,b.x)+1.2f));
+        int y0=max(0,(int)ceilf(fminf(a.y,b.y)-1.2f));
+        int y1=min(s-1,(int)floorf(fmaxf(a.y,b.y)+1.2f));
+        for(int y=y0;y<=y1;y++) for(int x=x0;x<=x1;x++){
+            float u=x-a.x,v=y-a.y;
+            float m=u*nx+v*ny;
+            if(fabsf(m)>.96f)continue;
+            float along=(u*e.x+v*e.y)/len;
+            float w=fminf(1.f,fminf(along+.5f,len+.5f-along));
+            if(w<=0)continue;
+            int id=y*s+x;
+            bool target=sdf[id]<0.f;
+            bool visible=zbuf[id]!=0;
+            if(visible==target && fabsf(m)>.065f)continue;
+            float t=fmaxf(0.f,fminf(1.f,along/len));
+            P p=a+e*t;
+            if(p.x<2.f||p.y<2.f||p.x>=s-3.f||p.y>=s-3.f)continue;
+            int outside=int(p.y+.5f+1.f*ny)*s+int(p.x+.5f+1.f*nx);
+            if(zbuf[outside])continue;
+            if(visible && __uint_as_float(zbuf[id])>p.z+2051.f)continue;
+            if((m>.015f && visible)||(m<-.015f&&!visible))continue;
+            float err=target? -fmaxf(0.f,m+.065f):fmaxf(0.f,.065f-m);
+            float push=fine*w*err*2.7f/(.35f+fabsf(m));
+            l+=push*(1-t);r+=push*t;
+        }
+    }
+    const float* c=cams+12*blockIdx.y;
+    P normal={nx*c[0]+ny*c[4],nx*c[1]+ny*c[5],nx*c[2]+ny*c[6]};
+    if(l!=0)add(grad+edges[0],normal*l);
+    if(r!=0)add(grad+edges[1],normal*r);
+}
+
+// Write the UV of the closest triangle at each actual sprite sample.
+extern "C" __global__ void atlas_coords(const P* pts,const int* faces,const unsigned* zbuf,
+                                        const float* tex,float* coords,int n,int nf,int s) {
+    int i=blockDim.x*blockIdx.x+threadIdx.x;
+    if(i>=nf)return;
+    int j=blockIdx.z*gridDim.y+blockIdx.y;
+    pts+=j*n;zbuf+=j*s*s;coords+=j*s*s*2;faces+=i*3;
+    P a=pts[faces[0]],b=pts[faces[1]],c=pts[faces[2]];
+    float det=cross2(b-a,c-a);
+    if(fabsf(det)<1e-8f)return;
+    int x0=max(0,(int)ceilf(fminf(a.x,fminf(b.x,c.x))));
+    int x1=min(s-1,(int)floorf(fmaxf(a.x,fmaxf(b.x,c.x))));
+    int y0=max(0,(int)ceilf(fminf(a.y,fminf(b.y,c.y))));
+    int y1=min(s-1,(int)floorf(fmaxf(a.y,fmaxf(b.y,c.y))));
+    b=b-a;c=c-a;
+    for(int y=y0;y<=y1;y++)for(int x=x0;x<=x1;x++){
+        P q={x-a.x,y-a.y,0.f};
+        float u=cross2(q,c)/det,v=cross2(b,q)/det;
+        if(u< -1e-5f||v< -1e-5f||u+v>1.00001f)continue;
+        float z=2048.f+a.z+u*b.z+v*c.z;
+        if(zbuf[y*s+x]!=__float_as_uint(z))continue;
+        for(int k=0;k<2;k++)
+            coords[(y*s+x)*2+k]=(1-u-v)*tex[2*faces[0]+k]+u*tex[2*faces[1]+k]+v*tex[2*faces[2]+k];
+    }
+}
+
+// Sparse triangle broad phase. Enumerate smaller neighbours from the larger
+// bounding box so long faces need no padding in the per-cell lists.
+__device__ float dp(P a,P b){return a.x*b.x+a.y*b.y+a.z*b.z;}
+__device__ P cp(P a,P b){return {a.y*b.z-a.z*b.y,a.z*b.x-a.x*b.z,a.x*b.y-a.y*b.x};}
+__device__ P lo3(P a,P b){return {fminf(a.x,b.x),fminf(a.y,b.y),fminf(a.z,b.z)};}
+__device__ P hi3(P a,P b){return {fmaxf(a.x,b.x),fmaxf(a.y,b.y),fmaxf(a.z,b.z)};}
+__device__ int grid(float p){return (int)floorf(p*.25f);}
+__device__ int bucket(int x,int y,int z,int bins){
+    return ((x*73856093u)^(y*19349663u)^(z*83492791u))&(bins-1);
+}
+struct Box {P low,high,mid;float r;};
+extern "C" __global__ void index_faces(const P* xyz,const int* faces,int* head,int* next,Box* boxes,
+                                      int n,int nf,int bins) {
+    int i=blockDim.x*blockIdx.x+threadIdx.x;
+    if(i>=nf)return;
+    int j=blockIdx.z;
+    xyz+=j*n;head+=j*bins;faces+=i*3;
+    P a=xyz[faces[0]],b=xyz[faces[1]],c=xyz[faces[2]];
+    P low=lo3(a,lo3(b,c)),high=hi3(a,hi3(b,c)),mid=(low+high)*.5f;
+    P extent=high-mid;
+    int idx=bucket(grid(mid.x),grid(mid.y),grid(mid.z),bins);
+    boxes[j*nf+i]={low,high,mid,fmaxf(extent.x,fmaxf(extent.y,extent.z))};
+    next[j*nf+i]=atomicExch(head+idx,i);
+}
+__device__ bool piercing(P a,P b,P v,P u,P w){
+    P e1=u-v,e2=w-v,d=b-a,h=cp(d,e2);
+    float det=dp(e1,h);
+    if(fabsf(det)<1e-8f)return false;
+    P rel=a-v;
+    float x=dp(rel,h)/det;
+    if(x<0||x>1)return false;
+    P q=cp(rel,e1);
+    float y=dp(d,q)/det;
+    if(y<0||x+y>1)return false;
+    float t=dp(e2,q)/det;
+    return t>0.f && t<1.f;
+}
+extern "C" __global__ void crossings(const P* xyz,const int* faces,const int* head,const int* next,
+                                    const Box* boxes,int* rows,int* count,int n,int nf,int bins,int size) {
+    int i=blockDim.x*blockIdx.x+threadIdx.x;
+    if(i>=nf)return;
+    int j=blockIdx.z;
+    xyz+=j*n;boxes+=j*nf;head+=j*bins;next+=j*nf;
+    Box box=boxes[i];
+    const int* left=faces+3*i;
+    P a=xyz[left[0]],b=xyz[left[1]],c=xyz[left[2]];
+    for(int z=grid(box.low.z-box.r);z<=grid(box.high.z+box.r);z++)
+    for(int y=grid(box.low.y-box.r);y<=grid(box.high.y+box.r);y++)
+    for(int x=grid(box.low.x-box.r);x<=grid(box.high.x+box.r);x++){
+        int idx=bucket(x,y,z,bins);
+        for(int k=head[idx];k>=0;k=next[k]){
+            Box q=boxes[k];
+            if(q.r>box.r||(q.r==box.r&&k>=i))continue;
+            if(q.low.x>box.high.x||q.low.y>box.high.y||q.low.z>box.high.z||
+               box.low.x>q.high.x||box.low.y>q.high.y||box.low.z>q.high.z)continue;
+            if(grid(q.mid.x)!=x||grid(q.mid.y)!=y||grid(q.mid.z)!=z)continue;
+            const int* right=faces+3*k;
+            bool shared=false;
+            for(int u=0;u<3;u++)for(int v=0;v<3;v++)shared|=left[u]==right[v];
+            if(shared)continue;
+            P d=xyz[right[0]],e=xyz[right[1]],f=xyz[right[2]];
+            if(piercing(a,b,d,e,f)||piercing(b,c,d,e,f)||piercing(c,a,d,e,f)||
+               piercing(d,e,a,b,c)||piercing(e,f,a,b,c)||piercing(f,d,a,b,c)){
+                int at=atomicAdd(count,1);
+                if(at<size){rows[at*3]=j;rows[at*3+1]=i;rows[at*3+2]=k;}
+            }
+        }
+    }
+}

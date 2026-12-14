@@ -1,0 +1,135 @@
+"""Robust atlas refinement using visibility in actual posed surfaces, no generated pixels."""
+from io import BytesIO
+from pathlib import Path
+import numpy as np
+from PIL import Image
+import torch
+
+from night_review import playback
+from refine_contours import Kernels,gpu
+from rig_gltf import read_glb,save_glb
+
+
+def sample_indices(total,cap,device):
+    return torch.arange(cap,dtype=torch.long,device=device)*total//cap
+
+
+def samples(seq, angle, binary, rows=12):
+    k=Kernels()
+    xyz,faces,uv,rgb,_=playback(binary)
+    o=seq.orbit
+    pts=gpu(xyz/o.meters_per_pixel)
+    f=gpu(faces,torch.int32)
+    tex=gpu(uv)
+    cam=gpu(np.stack([np.column_stack([o.basis(d,angle),[*o.anchor,0]]) for d in range(32)]))
+    n,s=xyz.shape[1],o.canvas_size
+    rays=[]
+    for p in np.linspace(0,len(xyz)-1,min(len(xyz),rows),dtype=int):
+        pix=torch.empty((1,32,n,3),device='cuda')
+        depth=torch.zeros((1,32,s,s),device='cuda',dtype=torch.int32)
+        coords=torch.full((32,s,s,2),-1.,device='cuda')
+        k.call("project",n,32,1,pts[p],cam,pix,n)
+        k.call("depth",len(f),32,1,pix,f,depth,n,len(f),s)
+        k.call("atlas_coords",len(f),32,1,pix,f,depth,tex,coords,n,len(f),s)
+        ref=gpu(np.stack([np.asarray(seq.frame(d,p)) for d in range(32)]))
+        valid=(ref[:,:,:,3]>127)&(coords[:,:,:,0]>=0)
+        # Reject background samples near disocclusions. Penalise oblique mismatches
+        # through a robust colour loss rather than reprojecting new imagery.
+        rays.append(torch.cat([coords[valid],ref[valid][:,:3]],dim=1))
+    rays=torch.cat(rays)
+    if not len(rays):raise ValueError("No visible atlas samples")
+    if len(rays)>6_000_000:
+        # A float32 linspace may round the last index up beyond 2**24.
+        rays=rays[sample_indices(len(rays),6_000_000,"cuda")]
+    return rays,rgb
+
+
+def refine(base,rays,passes=10):
+    size=len(base)
+    tex=gpu(base.copy()).reshape(-1,3)
+    original=tex.clone()
+    batches=[]
+    for part in rays.split(250000):
+        pos=(part[:,:2]*(size-1)).clamp(0,size-1)
+        lo=pos.floor().long().clamp_max(size-2)
+        x,y=(pos-lo).unbind(-1)
+        idx=lo[:,1]*size+lo[:,0]
+        ids=torch.stack([idx,idx+1,idx+size,idx+size+1],dim=1)
+        w=torch.stack([(1-x)*(1-y),x*(1-y),(1-x)*y,x*y],dim=1)
+        batches.append((ids,w,part[:,2:]))
+    for it in range(passes+1):
+        gradient=torch.zeros_like(tex)
+        count=torch.zeros_like(tex)
+        total=0
+        for ids,w,ref in batches:
+            pred=(tex[ids]*w[:,:,None]).sum(1)
+            err=ref-pred
+            total=total+err.abs().sum()
+            # IRLS per colour channel. A small prior protects underobserved texels.
+            robust=(1+err.square()/(18 if it<3 else 8)**2).rsqrt()
+            coeff=w[:,:,None]*robust[:,None,:]
+            gradient.index_add_(0,ids.flatten(),(err[:,None,:]*coeff).reshape(-1,3))
+            count.index_add_(0,ids.flatten(),coeff.reshape(-1,3))
+        if it in (0,passes):
+            print("Texture training MAE",it,float(total)/(3*len(rays)),flush=True)
+        if it==passes:break
+        tex.add_(.95*(gradient+.12*(original-tex))/(count+.12))
+        # Diffuse the colour correction, preserving the original atlas edges.
+        # Nearby unobserved texels fill gaps between rays in the UV map.
+        delta=(tex-original).T.reshape(1,3,size,size)
+        smooth=torch.nn.functional.avg_pool2d(delta,3,1,1,count_include_pad=False)
+        tex.add_((smooth-delta).reshape(3,-1).T*(.68/(1+count)))
+        tex.clamp_(0,255)
+    return tex.round().byte().cpu().numpy().reshape(size,size,3)
+
+
+def replace_atlas(source,destination,rgb):
+    tree,data=read_glb(source)
+    entry,=tree["images"]
+    stream=BytesIO()
+    Image.fromarray(rgb).save(stream,format="PNG")
+    image=stream.getvalue()
+    view=tree["bufferViews"][entry["bufferView"]]
+    start=view.get("byteOffset",0)
+    end=start+((view["byteLength"]+3)//4)*4
+    image_pad=image+bytes((-len(image))%4)
+    for other in tree["bufferViews"]:
+        if other.get("byteOffset",0)>=end:
+            other["byteOffset"]+=len(image_pad)-(end-start)
+    view["byteLength"]=len(image)
+    entry["mimeType"]="image/png"
+    save_glb(tree,bytearray(data[:start]+image_pad+data[end:]),destination)
+
+
+def tune_atlas(seq,angle,src,dst,rows=12):
+    rays,base=samples(seq,angle,src,rows)
+    tex=refine(base,rays)
+    replace_atlas(src,dst,tex)
+    before,after=playback(src),playback(dst)
+    if any(not np.array_equal(a,b) for a,b in zip(before[:3],after[:3])):
+        raise RuntimeError("Unexpected change to animation, topology or UVs")
+    return tex
+
+
+if __name__=="__main__":
+    from refine_source import PixelCentre,ASSETS,discover,ROOT
+    from night_hull import native
+    from night_review import pairs,similarity
+    import sys
+    units=discover(ASSETS)
+    version=sys.argv[1]
+    lib=native(ROOT)
+    for name in sys.argv[2:]:
+        seq=PixelCentre(units[name])
+        dest=ROOT/"experiments"/version/name
+        src=dest/"walk.glb"
+        dst=dest/"paint-test.glb"
+        tune_atlas(seq,30,src,dst)
+        train=set(np.linspace(0,seq.period-1,12,dtype=int))
+        for binary in (src,dst):
+            data=playback(binary)
+            measures=np.asarray([[(p in train,*similarity(a,b)) for p,(a,b) in enumerate(pairs(lib,seq,data,30,d))]
+                                 for d in range(32)])
+            print(name,binary.name,"IoU",measures[:,:,1].mean(),"all",measures[:,:,2].mean(),
+                  "unseen",measures[:,:,2][measures[:,:,0]==0].mean(),flush=True)
+        del seq,data

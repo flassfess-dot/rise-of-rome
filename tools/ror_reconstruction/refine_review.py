@@ -1,0 +1,123 @@
+"""Make one local review page for several immutable experiment folders."""
+import argparse
+from datetime import datetime
+import html
+import json
+import re
+from collections import defaultdict
+
+from refine_source import ROOT, ASSETS, discover
+from refine_suite import verified
+from night_worker import save
+from night_batch import select
+
+
+def build(versions):
+    root=ROOT/"experiments"
+    units=select(discover(ASSETS),None,None,None)
+    wanted={x.name for x in units}
+    models=defaultdict(list)
+    for version in versions:
+        if not re.fullmatch(r"[a-z0-9_]+",version):
+            raise ValueError(version)
+        for file in sorted((root/version).glob("*/report.json")):
+            folder=file.parent
+            if not verified(folder):
+                print("Skipping incomplete folder",folder,flush=True)
+                continue
+            r=json.loads(file.read_bytes())
+            key=r["name"]
+            if key not in wanted or folder.name!=key:
+                continue
+            def load(path):
+                return json.loads((folder/path).read_bytes()) if (folder/path).is_file() else None
+            data=dict(name=key,version=version,before=r["before"],after=r["after"],
+                      samples=r["samples"],peak_pairs=r["max_pairs"],phase=r["peak"],
+                      hits=r["hit_samples"],loop=r["loop_error"],topology=r["topology"],
+                      keys=r["registration"]["period"]*32,checks=r["checks"],
+                      wheels=load("wheels.json"),detail=load("detail.json"))
+            models[key].append(data)
+
+    def issue_score(x):
+        return x["after"]["worst"]
+
+    # Version order is explicit so a new experiment cannot silently replace a
+    # comparison just because it scored higher on one of the metrics.
+    order=sorted(models,key=lambda k:issue_score(models[k][-1]))
+    rows=[]
+    def row(x,alternate=False):
+        a,b=x["before"],x["after"]
+        name=x["name"]
+        base=x["version"]+"/"+name+"/"
+        tag=x["version"]
+        links=" ".join(f'<a href="{base}{file}">{text}</a>' for file,text in [
+            ("compare.mp4","Видео"),("old-worst.png","До"),("worst.png","После"),("peak-nearest.png","Контакт"),
+            ("walk.glb","GLB"),("report.json","JSON")] if (root/base/file).is_file() and (file!="peak-nearest.png" or x["peak_pairs"]))
+        note=""
+        if x["detail"]:
+            z=x["detail"]
+            note=f'Тонкая линия · доля восстановленных пикселей {z["before"]["recall"]:.1%} → {z["after"]["recall"]:.1%}, IoU {z["after"]["iou"]:.1%}'
+        if x["wheels"]:
+            z=x["wheels"]
+            note=f'Спиц {z["source"]["spokes"]} · оборотов {z["refined"]["turns"]:.3f} · ошибка профиля {z["profile_mae_before"]:.1%} → {z["profile_mae_after"]:.1%}'
+        if note:note=f'<div class="note">{note}</div>'
+        flag="risk" if x["peak_pairs"] else "pass"
+        return f'''<tr class="{"alt" if alternate else "main"}"><td>{name}<small>{tag}</small></td>
+        <td>{a["mean"]:.2%}</td><td><strong>{b["mean"]:.2%}</strong></td>
+        <td>{b["worst"]:.2%}<small>D{b["view"]:02} · фаза {1+b["phase"]}</small></td>
+        <td>{b["bottom"]:.2%}</td><td>{b["rgb_mae"]:.2f}</td>
+        <td class="{flag}">{x["peak_pairs"]}<small>{x["hits"]} / {x["samples"]}</small></td>
+        <td>{b["keys_99"]} / {x["keys"]}</td><td>{links}{note}</td></tr>'''
+    for name in order:
+        records=models[name]
+        rows.append(row(records[-1]))
+        rows.extend(row(z,True) for z in reversed(records[:-1]))
+    current=[models[k][-1] for k in order]
+    count=len(current)
+    mean=sum(z["after"]["mean"] for z in current)/max(1,count)
+    passing=sum(z["after"]["mean"]>=.99 for z in current)
+    clear=sum(z["peak_pairs"]==0 for z in current)
+    pending=sorted(wanted-set(order))
+    stamp=datetime.now().isoformat(" ",timespec="minutes")
+    save(root/"review.json",dict(time=stamp,versions=versions,mean=mean,over99=passing,clear=clear,
+                                pending=pending,variants=dict(models)))
+    doc=f"""<!doctype html><html lang="ru"><meta charset="utf-8"><title>Контроль ходьбы</title>
+    <style>body{{margin:3vw;background:#101722;color:#f3f6f7;font:15px/1.5 Segoe UI,sans-serif}}
+    h1{{font-size:30px;margin:6px 0}}strong,.pass{{color:#81e7c4}}.risk{{color:#ffb786}}
+    section{{display:flex;flex-wrap:wrap;gap:40px;margin:20px 0}}section strong{{display:block;font-size:26px}}
+    p{{max-width:1070px}}a{{color:#aedaff;margin-right:8px}}small,.note{{display:block;color:#a6bbc9;font-size:13px}}
+    table{{border-collapse:collapse;font-variant-numeric:tabular-nums;width:100%}}
+    th,td{{border-bottom:1px solid #293849;white-space:nowrap;text-align:right;padding:10px 8px}}
+    th{{background:#213145;position:sticky;top:0}}td:first-child,td:last-child{{text-align:left}}
+    .alt{{display:none;background:#172334}}#show:checked~table .alt{{display:table-row}}
+    details{{margin:16px 0;max-width:1120px}}summary,label{{cursor:pointer}}</style>
+    <body><small>Срез на {stamp} · <a href="pixels_v3/index.html">Ход фоновой очереди</a></small>
+    <h1>Проверка моделей в движении</h1>
+    <section><div>Собрано<strong>{count} / {len(wanted)}</strong></div>
+    <div>Среднее по готовым<strong>{mean:.2%}</strong></div>
+    <div>Силуэт от 99% в среднем<strong>{passing} / {count}</strong></div>
+    <div>Без пересечений в проверке<strong>{clear} / {count}</strong></div></section>
+    <p>Видео показывает оригинал, ночную сборку и текущий вариант. Сначала идут модели с самыми низкими
+    оценками отдельного кадра. Для каждой взят последний проверенный вариант в указанном списке версий.
+    Результаты экспериментов могут уступать предыдущим по отдельным показателям.</p>
+    <details><summary>Как читать таблицу</summary><p>Среднее и минимум IoU рассчитаны по всем фазам с 32 направлений.
+    «Низ» показывает нижнюю треть в двух профилях. RGB показывает среднюю ошибку цвета от 0 до 255
+    на общих пикселях. В столбце «Пары» указаны пиковое число пересекающихся пар треугольников и
+    доля отсчётов с пересечениями в Blender. На фазу приходится четыре отсчёта.
+    Кнопки «До» и «После» открывают худший кадр соответствующей версии, «Контакт» показывает ближайшую
+    целую фазу к пику пересечений. Подробные данные доступны в <a href="review.json">JSON</a>.</p></details>
+    <details><summary>Без проверенной сборки · {len(pending)}</summary>{html.escape(', '.join(pending))}</details>
+    <input id="show" type="checkbox"><label for="show"> Показать предыдущие эксперименты</label>
+    <table><thead><tr><th>Модель</th><th>До</th><th>После</th><th>Мин.</th><th>Низ</th><th>RGB</th>
+    <th>Пары</th><th>Кадры ≥99%</th><th>Материалы</th></tr></thead><tbody>{''.join(rows)}</tbody></table>
+    </body></html>"""
+    tmp=root/"review.tmp"
+    tmp.write_text(doc,encoding="utf-8")
+    tmp.replace(root/"review.html")
+    print(root/"review.html",count,mean,passing,clear,flush=True)
+
+
+if __name__=="__main__":
+    parser=argparse.ArgumentParser()
+    parser.add_argument("versions",nargs="+",help="Earlier versions first")
+    build(parser.parse_args().versions)
