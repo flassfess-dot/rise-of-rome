@@ -32,6 +32,14 @@ def result(root,digest,reference,rest):
     return best
 
 
+def rest_count(root,topology,digest):
+    if "rest_crossing_pairs" in topology:return topology["rest_crossing_pairs"]
+    from refine_bind import result as bind_result
+    audit=bind_result(root,digest)
+    if audit and audit["topology"]==topology:return audit["rest_crossing_pairs"]
+    raise ValueError("Missing or incompatible bind check. Run refine_bind.py first.")
+
+
 def inspect(case,unit,steps):
     if steps not in (8,16):raise ValueError("Use 8 or 16 samples per key")
     src=output_folder(*case.split("/"))
@@ -40,6 +48,7 @@ def inspect(case,unit,steps):
     original=json.loads((src/"geometry.json").read_bytes())
     period=report["registration"]["period"]
     digest=report["hashes"]["walk.glb"]
+    rest=rest_count(ROOT/"experiments",original["topology"],digest)
     cache=ROOT/"experiments"/"dense"/str(steps)
     cache.mkdir(parents=True,exist_ok=True)
     file=cache/(digest+".npz")
@@ -56,7 +65,7 @@ def inspect(case,unit,steps):
         counts=data["counts"]
         if (len(counts)!=steps*period or len(data["bounds"])!=4*period+1 or
                 counts[::steps//4].tolist()!=original["crossing_pairs"] or
-                int(data["rest"])!=original["topology"]["rest_crossing_pairs"] or float(data["error"])>1.e-5):
+                int(data["rest"])!=rest or float(data["error"])>1.e-5):
             raise ValueError(f"Dense replay disagrees with Blender audit for {case}")
         record=dict(case=case,glb=digest,period=period,substeps=steps,rest=int(data["rest"]),
                     hits=int(np.count_nonzero(counts)),total=int(counts.sum()),peak=int(counts.max()),

@@ -97,6 +97,8 @@ def build(versions,candidates=(),batch=None,snapshot=None):
     for version in [*versions,*candidates]:
         if not re.fullmatch(r"[a-z0-9_]+",version):
             raise ValueError(version)
+        plan=root/version/"continue.json"
+        dense_queue=plan.is_file() and json.loads(plan.read_bytes()).get("dense",False)
         for file in sorted((root/version).glob("*/report.json")):
             folder=file.parent
             if not verified(folder):
@@ -130,6 +132,9 @@ def build(versions,candidates=(),batch=None,snapshot=None):
             geometry=load("geometry.json")
             data["dense"]=dense_result(root,r["hashes"]["walk.glb"],geometry["crossing_pairs"],
                                        data["topology"].get("rest_crossing_pairs"))
+            if dense_queue and (not data["dense"] or data["dense"]["substeps"]!=16):
+                print("Awaiting 16-way audit",folder,flush=True)
+                continue
             data.update(bones=geometry["bones"],controls=(folder/"controls.json").is_file())
             data.update(reference=hashlib.sha256(json.dumps([r["registration"],r["angle"],r["previous_hash"]],
                                     sort_keys=True).encode()).hexdigest(),

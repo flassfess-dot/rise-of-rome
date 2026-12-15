@@ -109,9 +109,13 @@ def replace_atlas(source,destination,rgb):
     save_glb(tree,bytearray(data[:start]+image_pad+data[end:]),destination)
 
 
-def tune_atlas(seq,angle,src,dst,rows=12):
-    rays,base=samples(seq,angle,src,rows)
-    tex=refine(base,rays)
+def tune_atlas(seq,angle,src,dst,rows=12,full=False):
+    if full:
+        rays,base=samples(seq,angle,src,rows=seq.period,cap=12_000_000)
+        tex=refine(base,rays,passes=18,diffusion=.18,anchor=.03)
+    else:
+        rays,base=samples(seq,angle,src,rows)
+        tex=refine(base,rays)
     replace_atlas(src,dst,tex)
     before,after=playback(src),playback(dst)
     if any(not np.array_equal(a,b) for a,b in zip(before[:3],after[:3])):

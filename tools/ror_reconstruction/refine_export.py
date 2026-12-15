@@ -93,7 +93,7 @@ def film(lib,seq,angle,before,after,stats,dest,tick,views):
     return dict(frames=frames,starts=starts)
 
 
-def export(unit,seq,lib,ang,pose,mesh,skin,prev,dest,tick,samples=4,paint=True):
+def export(unit,seq,lib,ang,pose,mesh,skin,prev,dest,tick,samples=4,paint=True,all_phases=False):
     dest.mkdir(parents=True,exist_ok=True)
     refs=dest/"views"
     refs.mkdir(exist_ok=True)
@@ -109,7 +109,7 @@ def export(unit,seq,lib,ang,pose,mesh,skin,prev,dest,tick,samples=4,paint=True):
     if paint:
         from refine_color import tune_atlas
         tick("Refining the shared texture")
-        tune_atlas(seq,ang,dest/"walk.glb",dest/"paint.glb",rows=min(seq.period,24))
+        tune_atlas(seq,ang,dest/"walk.glb",dest/"paint.glb",rows=min(seq.period,24),full=all_phases)
         torch.cuda.empty_cache()
         (dest/"walk.glb").replace(dest/"unpainted.glb")
         (dest/"paint.glb").replace(dest/"walk.glb")

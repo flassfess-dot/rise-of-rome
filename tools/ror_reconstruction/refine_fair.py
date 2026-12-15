@@ -18,13 +18,13 @@ def graph(mesh):
 
 
 class Replay:
-    def __init__(self,m,skin):
-        r,p=subposes(skin)
+    def __init__(self,m,skin,substeps=4,kernels=None):
+        r,p=subposes(skin,substeps)
         self.rotation=gpu(r)
         self.origin=gpu(p)
         self.v=gpu(skin.joints)
         self.faces=gpu(m.faces,torch.int32)
-        self.k=Kernels()
+        self.k=kernels if kernels is not None else Kernels()
         self.xyz=torch.zeros((len(p),len(m.vertices),3),device="cuda")
         self.base=self.positions(m.vertices,skin.ids,skin.weights)
         self.xyz.copy_(self.base)
@@ -42,7 +42,12 @@ class Replay:
         return result
 
     def collisions(self):
-        return detect(self.k,self.xyz,self.faces).cpu().numpy()
+        hits=[]
+        for i in range(0,len(self.xyz),180):
+            batch=detect(self.k,self.xyz[i:i+180],self.faces).cpu().numpy()
+            batch[:,0]+=i
+            hits.append(batch)
+        return np.vstack(hits)
 
 
 def patch_mask(m,hot,A):

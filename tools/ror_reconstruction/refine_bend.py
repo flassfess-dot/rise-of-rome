@@ -13,9 +13,9 @@ def reroot(skin,links):
     return replace(skin,parents=parents)
 
 
-def ease(mesh,skin,tick):
+def ease(mesh,skin,tick,substeps=4):
     """Avoid parent-axis sweep on subframes. Keep anatomical chains intact."""
-    ref=Replay(mesh,skin)
+    ref=Replay(mesh,skin,substeps)
     hits=ref.collisions()
     n=len(ref.base)
     def score(pairs):
@@ -24,9 +24,9 @@ def ease(mesh,skin,tick):
     initial=score(hits)
     best=initial
     result=skin
-    record=dict(before=initial,after=initial,changed=[])
+    record=dict(substeps=substeps,before=initial,after=initial,changed=[])
     if not len(hits):return skin,record
-    raw=hits[hits[:,0]%4!=0]
+    raw=hits[hits[:,0]%substeps!=0]
     if not len(raw):return skin,record
     vertices=np.unique(mesh.faces[raw[:,1:]])
     links={int(j) for j in skin.ids[vertices][skin.weights[vertices]>0]}
@@ -44,12 +44,12 @@ def ease(mesh,skin,tick):
         key=tuple(proposal.parents)
         if key in tested or proposal.parents==skin.parents:continue
         tested.add(key)
-        replay=Replay(mesh,proposal)
+        replay=Replay(mesh,proposal,substeps,ref.k)
         alt=replay.collisions()
         trial=score(alt)
         if trial[0]<best[0] and trial[1]<=initial[1] and trial[2]<=initial[2]:
             diff=(replay.base-ref.base).norm(dim=-1)
-            key_error=float(diff[::4].max())
+            key_error=float(diff[::substeps].max())
             if key_error>.001:raise ValueError("A source key moved")
             changed=[skin.names[i] for i,(p,q) in enumerate(zip(skin.parents,key)) if p!=q]
             peak=float(diff.max())

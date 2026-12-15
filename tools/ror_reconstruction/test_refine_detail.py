@@ -24,6 +24,33 @@ from test_refine import toy_skin
 
 
 class DetailTests(unittest.TestCase):
+    def test_dense_continuations_keep_wheel_and_basket_constraints(self):
+        from unittest.mock import patch
+        from refine_suite import worker_command
+        with TemporaryDirectory() as tmp,patch("refine_suite.ROOT",Path(tmp)):
+            name="villager_farmer_carry"
+            parent=Path(tmp)/"experiments"/"prior"/name
+            parent.mkdir(parents=True)
+            with self.assertRaises(ValueError):worker_command(Path("."),"run",name,100,dense=True)
+            with self.assertRaises(ValueError):worker_command(Path("."),"run",name,100,"prior",True,True,True)
+            def command(unit):
+                return worker_command(Path("."),"run",unit,100,"prior",dense=True)
+            plain=command(name)
+            self.assertIn("--ease",plain)
+            self.assertIn("--rest",plain)
+            self.assertIn("--settle",plain)
+            (parent/"basket.json").write_text("{}")
+            basket=command(name)
+            self.assertEqual(basket[basket.index("--steps")+1],"0")
+            self.assertNotIn("--ease",basket)
+            self.assertNotIn("--settle",basket)
+            cart=command("chariot")
+            self.assertEqual(cart[cart.index("--rim-steps")+1],"0")
+            self.assertTrue(any("refine_carriage.py" in x for x in cart))
+            for args in (cart,plain,basket):
+                self.assertEqual(args[args.index("--substeps")+1],"16")
+                self.assertIn("--all-phases",args)
+
     def test_adaptive_continuation_respects_the_joint_budget_and_protected_parts(self):
         from unittest.mock import patch
         from refine_suite import worker_command
@@ -350,6 +377,32 @@ class GaitTests(unittest.TestCase):
             with self.assertRaises(ValueError):result(root,key,[0,0,1,0],0)
             with self.assertRaises(ValueError):result(root,key,[0]*4,1)
             with self.assertRaises(ValueError):result(root,"../bad",[0]*4,0)
+
+    def test_cuda_screen_selects_unchecked_clean_models_and_counts_hidden_hits(self):
+        from refine_screen import pending,summarize
+        row=dict(name="a",version="v1",topology=dict(rest_crossing_pairs=0),peak_pairs=0)
+        review=dict(variants={"a":[row],"b":[dict(row,name="b",peak_pairs=2)],
+                                "c":[dict(row,name="c",dense=dict(peak=0,substeps=16))],
+                                "d":[dict(row,name="d",dense=dict(peak=0,substeps=8))]})
+        self.assertEqual(list(pending(review)),[("a","v1"),("d","v1")])
+        counts=[0,3,7,0]+[0]*12
+        summary=summarize("a","v1","a"*64,counts)
+        self.assertEqual((summary["hits"],summary["peak"],summary["total"]),(2,7,10))
+        with self.assertRaises(ValueError):summarize("a","v1","",counts[:-1])
+        with self.assertRaises(ValueError):list(pending(dict(review,pending=["other"])))
+
+    def test_dense_replay_allows_only_matching_older_bind_checks(self):
+        from refine_dense import rest_count
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            key="1"*64
+            self.assertEqual(rest_count(root,dict(rest_crossing_pairs=2),key),2)
+            with self.assertRaises(ValueError):rest_count(root,dict(faces=10),key)
+            p=root/"bind_checks"/(key+".json")
+            p.parent.mkdir()
+            p.write_text(json.dumps(dict(glb=key,epsilon_m=1.e-6,rest_crossing_pairs=3,topology=dict(faces=10))))
+            self.assertEqual(rest_count(root,dict(faces=10),key),3)
+            with self.assertRaises(ValueError):rest_count(root,dict(faces=11),key)
 
     def test_alert_on_subframe_crossings_hidden_between_quarters(self):
         row=dict(reference="same",samples=180,peak_pairs=0,hits=0,total_pairs=0,loop=0.,

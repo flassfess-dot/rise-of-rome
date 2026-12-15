@@ -51,7 +51,7 @@ def validate_parent(src,mesh,skin,scale):
         raise ValueError("Source animation differs from GLB")
 
 
-def trial(name,version,parent,steps,review,precise=False,split=0,protect=False,settle=False,folds=False,islands=False,guide=False,profile=False,balance=0.,debris=False,controls=0,mend=False,lower=None,waist=(66.,60.),ease=False,rest=False,substeps=4):
+def trial(name,version,parent,steps,review,precise=False,split=0,protect=False,settle=False,folds=False,islands=False,guide=False,profile=False,balance=0.,debris=False,controls=0,mend=False,lower=None,waist=(66.,60.),ease=False,rest=False,substeps=4,all_phases=False):
     if settle:precise=True
     if steps<0 or (precise and steps==0):raise ValueError("Invalid pass length")
     start=time.monotonic()
@@ -150,7 +150,7 @@ def trial(name,version,parent,steps,review,precise=False,split=0,protect=False,s
         torch.cuda.empty_cache()
     if ease:
         from refine_bend import ease as ease_motion
-        skin,details=ease_motion(m,skin,tick)
+        skin,details=ease_motion(m,skin,tick,substeps)
         save(dest/"interpolation.json",details)
         torch.cuda.empty_cache()
     from refine_subframe import repair
@@ -172,10 +172,10 @@ def trial(name,version,parent,steps,review,precise=False,split=0,protect=False,s
     np.savez(dest/"surface.npz",v=m.vertices,f=m.faces)
     skin.save(dest/"skin.npz")
     save(dest/"history.json",history)
-    save(dest/"parent.json",dict(version=parent,hash=rec["hashes"]["walk.glb"],steps=steps,precise=precise,split=split,protect=protect,settle=settle,folds=folds,islands=islands,guide=guide,profile=profile,balance=balance,debris=debris,controls=controls,mend=mend,lower=lower,waist=waist,ease=ease,rest=rest,substeps=substeps))
+    save(dest/"parent.json",dict(version=parent,hash=rec["hashes"]["walk.glb"],steps=steps,precise=precise,split=split,protect=protect,settle=settle,folds=folds,islands=islands,guide=guide,profile=profile,balance=balance,debris=debris,controls=controls,mend=mend,lower=lower,waist=waist,ease=ease,rest=rest,substeps=substeps,all_phases=all_phases))
     if review:
         torch.cuda.empty_cache()
-        export(unit,seq,lib,ang,bind,m,skin,prev,dest,tick)
+        export(unit,seq,lib,ang,bind,m,skin,prev,dest,tick,all_phases=all_phases)
         if line is not None:
             from refine_thin import evaluate
             before,after=evaluate(lib,seq,line["paths"],prev,dest)
@@ -201,6 +201,7 @@ if __name__=="__main__":
     parser.add_argument("--lower",help="Compatible carrying worker version/name for a waist join")
     parser.add_argument("--waist",nargs=2,type=float,default=(66.,60.),metavar=("UPPER","LOWER"))
     parser.add_argument("--ease",action="store_true",help="Shorten surface joint paths between key poses")
+    parser.add_argument("--all-phases",action="store_true",help="Refine the shared texture across all poses")
     parser.add_argument("--substeps",type=int,choices=(4,8,16),default=4,help="Sampling density for contact correction")
     parser.add_argument("--rest",action="store_true",help="Include the unposed mesh in subframe contact correction")
     parser.add_argument("--mend",action="store_true",help="Replace small self-intersecting patches with a checked triangulation")
@@ -215,4 +216,4 @@ if __name__=="__main__":
     parser.add_argument("--export",action="store_true")
     args=parser.parse_args()
     for name in args.names:
-        trial(name,args.version,args.parent,args.steps,args.export,args.precise,args.split,args.protect,args.settle,args.folds,args.islands,args.guide,args.profile,args.balance,args.debris,args.controls,args.mend,args.lower,args.waist,args.ease,args.rest,args.substeps)
+        trial(name,args.version,args.parent,args.steps,args.export,args.precise,args.split,args.protect,args.settle,args.folds,args.islands,args.guide,args.profile,args.balance,args.debris,args.controls,args.mend,args.lower,args.waist,args.ease,args.rest,args.substeps,args.all_phases)

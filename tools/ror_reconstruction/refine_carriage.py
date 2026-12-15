@@ -79,12 +79,13 @@ def profile(seq,prev,dest):
     return result
 
 
-def trial(name,version,parent,steps,rim_steps,folds=True):
+def trial(name,version,parent,steps,rim_steps,folds=True,substeps=4,all_phases=False):
     start=time.monotonic()
     def tick(v):print(name,round(time.monotonic()-start,1),v,flush=True)
     src=output_folder(parent,name)
     dest=output_folder(version,name)
-    if src==dest or dest.exists():raise FileExistsError(dest)
+    if src==dest or (dest.exists() and any(p.name!="run.log" for p in dest.iterdir())):
+        raise FileExistsError(dest)
     from refine_suite import verified
     if not verified(src):raise ValueError("Input export is incomplete")
     unit,seq,lib,_,_,angle,_,prev=prepare(name,tick,True)
@@ -96,7 +97,7 @@ def trial(name,version,parent,steps,rim_steps,folds=True):
     mesh=load_surface(src,seq.orbit.meters_per_pixel)
     skin=Skin.load(src/"skin.npz")
     validate_parent(src,mesh,skin,seq.orbit.meters_per_pixel)
-    dest.mkdir(parents=True)
+    dest.mkdir(parents=True,exist_ok=True)
     metrics=periodic(observations(seq))
     if abs(metrics["turns"]-1)>.05:raise ValueError("Unexpected cycle")
     if not (src/"axle.json").is_file():
@@ -113,10 +114,10 @@ def trial(name,version,parent,steps,rim_steps,folds=True):
         save(dest/"initial-hinges.json",hinges)
     guard=KeepClear(mesh,skin,name,parts)
     if steps:
-        mesh,skin,history=optimize(seq,mesh,skin,angle,tick,steps,polish=True,precise=previous,subdivided=previous,clearance=guard)
+        mesh,skin,history=optimize(seq,mesh,skin,angle,tick,steps,polish=True,precise=previous,subdivided=previous,clearance=guard,settle=previous and substeps>4)
         save(dest/"history.json",history)
     torch.cuda.empty_cache()
-    mesh,contacts=repair(mesh,skin,tick)
+    mesh,contacts=repair(mesh,skin,tick,substeps=substeps,include_rest=substeps>4)
     save(dest/"contacts.json",contacts)
     if folds:
         mesh,skin,detail=finish(mesh,skin,tick)
@@ -127,11 +128,11 @@ def trial(name,version,parent,steps,rim_steps,folds=True):
     np.savez(dest/"surface.npz",v=mesh.vertices,f=mesh.faces)
     skin.save(dest/"skin.npz")
     save(dest/"parent.json",dict(version=parent,hash=rec["hashes"]["walk.glb"],steps=steps,
-                                rim_steps=rim_steps,folds=folds))
+                                rim_steps=rim_steps,folds=folds,substeps=substeps,all_phases=all_phases))
     save(dest/"axle.json",dict(meters_per_pixel=seq.orbit.meters_per_pixel,spokes=metrics["spokes"],
                                 horse_vertices=[len(p.vertices) for p in parts[:2]]))
     torch.cuda.empty_cache()
-    export(unit,seq,lib,angle,bind,mesh,skin,prev,dest,tick)
+    export(unit,seq,lib,angle,bind,mesh,skin,prev,dest,tick,all_phases=all_phases)
     if parts:
         from refine_team import validate_separation
         validate_separation(dest,parts,seq.orbit.meters_per_pixel)
@@ -145,6 +146,8 @@ if __name__=="__main__":
     parser.add_argument("--parent",required=True)
     parser.add_argument("--steps",type=int,default=325)
     parser.add_argument("--rim-steps",type=int,default=140)
+    parser.add_argument("--all-phases",action="store_true")
+    parser.add_argument("--substeps",type=int,choices=(4,8,16),default=4)
     args=parser.parse_args()
     if min(args.rim_steps,args.steps)<0:parser.error("Nonnegative steps required")
     device=os.environ.get("CUDA_VISIBLE_DEVICES")
@@ -152,4 +155,4 @@ if __name__=="__main__":
     if device is None:os.environ.pop("CUDA_VISIBLE_DEVICES",None)
     else:os.environ["CUDA_VISIBLE_DEVICES"]=device
     torch.set_num_threads(1)
-    for name in args.names:trial(name,args.version,args.parent,args.steps,args.rim_steps)
+    for name in args.names:trial(name,args.version,args.parent,args.steps,args.rim_steps,substeps=args.substeps,all_phases=args.all_phases)
