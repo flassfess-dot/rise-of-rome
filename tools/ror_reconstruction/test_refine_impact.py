@@ -11,6 +11,28 @@ from refine_motion import validate
 
 
 class ImpactTests(unittest.TestCase):
+    def test_minimum_offset(self):
+        from refine_separate import constrained
+        verts=np.array([[0.,0.,0.],[2.,0.,0.],[0.,2.,0.],
+                        [.4,.4,-.01],[.7,.4,.7],[.4,.7,.7]])
+        mesh=SimpleNamespace(vertices=verts,faces=np.arange(6).reshape(2,3))
+        sk=SimpleNamespace(parents=[-1,0],joints=np.zeros((2,3)),
+             pos=np.zeros((8,2,3)),world=np.tile(np.eye(3),(8,2,1,1)),
+             ids=np.zeros((6,1),int),weights=np.ones((6,1)))
+        original=np.zeros((4,6,3))
+        hits=np.array([[0,0,1],[1,0,1],[2,0,1]])
+        sh=constrained(mesh,sk,original,hits,.1)
+        from refine_correct import schedule
+        t=np.arange(-16,19)%(8*1024)
+        w=schedule(8,4,1024)[t]
+        x=verts+np.einsum("tk,kij->tij",w,sh)
+        gap=penetration(torch.tensor(x),torch.arange(6).reshape(1,2,3))
+        self.assertGreater(float(gap.min()),.00035)
+        self.assertLess(float(np.linalg.norm(sh,axis=-1).max()),.02)
+        self.assertFalse(original.any())
+        with self.assertRaises(ValueError):
+            constrained(mesh,sk,original,hits,.00005,iterations=1)
+
     def test_difference(self):
         from PIL import Image
         from refine_difference import panel
@@ -94,6 +116,10 @@ class ImpactTests(unittest.TestCase):
             self.assertFalse(test(dict(record,**bad)))
         part=dict(vertices=[100,101,102,103,204,205],diameter_px=1.5,supported=0,visible=7,background=0,
                   identical_masks=960)
+        self.assertTrue(test(dict(record,gap=.001,radius=16)))
+        self.assertFalse(test(dict(record,gap=.001)))
+        self.assertFalse(test(dict(record,gap=.0003,radius=0)))
+        self.assertFalse(test(dict(record,gap=.1,radius=12)))
         shell=dict(record,turns=[],shell=part)
         self.assertTrue(test(shell))
         for bad in (dict(diameter_px=2.1),dict(supported=1),dict(visible=18),dict(identical_masks=959)):

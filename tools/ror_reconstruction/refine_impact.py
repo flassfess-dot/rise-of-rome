@@ -198,7 +198,7 @@ def masks(seq,prior,dest):
     return count
 
 
-def refit(mesh,skin,shape,maximum,edges,tick,prune=None):
+def refit(mesh,skin,shape,maximum,edges,tick,prune=None,gap=None,radius=16):
     from refine_relax import retriangulate
     k=Kernels()
     linear=sample_field(skin,128)
@@ -222,11 +222,19 @@ def refit(mesh,skin,shape,maximum,edges,tick,prune=None):
         times=np.union1d(times,windows(remaining,len(skin.world)))
     tick(("contact windows",len(seed),len(remaining),len(times)))
     out=shape
-    if len(remaining):
+    if len(remaining) and gap is not None:
+        from refine_separate import constrained
+        dense=sweep(k,mesh,skin,shape,1024,times=times)
+        for group in np.split(dense,np.where(np.diff(dense[:,0])>=48)[0]+1):
+            if len(group):
+                out=constrained(mesh,skin,out,group,maximum,eps=gap,radius=radius,iterations=26 if radius>16 else 14)
+                tick(("local separation",int(group[0,0]),len(group),float(np.linalg.norm(out-shape,axis=2).max())))
+    elif len(remaining):
         out=relief(mesh,skin,shape,remaining,maximum)
     info=dict(samples=128*len(skin.world),before=len(seed),post_turn=len(remaining),
               steps=128,local_steps=1024,local_samples=len(times),turns=swaps,
               times=np.unique(seed[:,0]).tolist())
+    if gap is not None:info.update(gap=gap,radius=radius)
     if shell:info["shell"]=shell
     return mesh,skin,shape,out,info,times
 

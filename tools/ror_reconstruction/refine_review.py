@@ -285,6 +285,8 @@ def valid_interval(candidate):
         times=row["times"]
         n=row["samples"]
         shell=row.get("shell")
+        if ("gap" in row or "radius" in row) and (shell or not 1.e-5<=row["gap"]<=.02
+                or not isinstance(row["radius"],int) or not 1<=row["radius"]<=192):return False
         if shell is not None:
             ids=shell["vertices"]
             if not (4<=len(set(ids))==len(ids)<=8 and min(ids)>=0
