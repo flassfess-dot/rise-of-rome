@@ -104,15 +104,15 @@ def surface(seq,angle,mesh,skin,steps,tick):
     return out,history
 
 
-def trial(unit,version,parent,steps,queue=False,isolated=False,debris=False):
+def trial(unit,version,parent,steps,queue=False,isolated=False,debris=False,leaf=False):
     start=time.monotonic()
     name=unit.name
     def tick(v):print(name,round(time.monotonic()-start,1),v,flush=True)
     src=output_folder(parent,name)
     dest=output_folder(version,name)
     if src==dest or (dest.exists() and not queue) or (dest/"report.json").is_file():raise FileExistsError(dest)
-    if isolated and debris:raise ValueError("Use only one contact mode")
-    if not verified(src) or (not isolated and not debris and steps<=0):raise ValueError("Invalid input or iteration count")
+    if sum((isolated,debris,leaf))>1:raise ValueError("Use only one contact mode")
+    if not verified(src) or (not (isolated or debris or leaf) and steps<=0):raise ValueError("Invalid input or iteration count")
     require_plain_surface(src)
     report=json.loads((src/"report.json").read_bytes())
     seq=PixelCentre(unit)
@@ -124,7 +124,14 @@ def trial(unit,version,parent,steps,queue=False,isolated=False,debris=False):
     original=load_surface(src,scale)
     skin=Skin.load(src/"skin.npz")
     validate_parent(src,original,skin,scale)
-    if debris:
+    if leaf:
+        if queue or (src/"basket.json").is_file():raise ValueError("Requires an independent plain surface")
+        from refine_rebind import retime,save_track
+        skin,binding=retime(seq,angle,original,skin,tick)
+        updated=original
+        history=[]
+        steps=0
+    elif debris:
         if queue or (src/"basket.json").is_file():raise ValueError("Requires an independent plain surface")
         from refine_islands import prune_crossings
         from refine_subdivide import write_split
@@ -150,13 +157,15 @@ def trial(unit,version,parent,steps,queue=False,isolated=False,debris=False):
         if (src/meta).is_file():shutil.copyfile(src/meta,dest/meta)
     save(dest/"parent.json",dict(version=parent,hash=report["hashes"]["walk.glb"],steps=steps))
     save(dest/"history.json",history)
-    if debris:save(dest/"islands.json",fragments)
+    if leaf:save(dest/"binding.json",binding)
+    elif debris:save(dest/"islands.json",fragments)
     elif isolated:save(dest/"isolated.json",info)
     else:save(dest/"contacts.json",contacts)
     np.savez(dest/"surface.npz",v=updated.vertices,f=updated.faces)
     skin.save(dest/"skin.npz")
     base=dest/"unpainted.glb"
-    if debris:write_split(src/"walk.glb",base,scale,updated,skin,None)
+    if leaf:save_track(src/"walk.glb",base,scale,skin,binding)
+    elif debris:write_split(src/"walk.glb",base,scale,updated,skin,None)
     else:write_rest(src/"walk.glb",base,scale,original,updated)
     tick("Retaining UVs and refining the shared texture")
     rays,raw=samples(seq,angle,base,rows=seq.period,cap=12_000_000)
@@ -173,6 +182,7 @@ if __name__=="__main__":
     parser=argparse.ArgumentParser()
     parser.add_argument("--version",required=True)
     parser.add_argument("--steps",type=int,default=120)
+    parser.add_argument("--leaf",action="store_true",help="Correct the local translation of a small rigid fragment near contact times")
     parser.add_argument("--dense-debris",action="store_true",help="Reassess detached pieces between keys with source visibility checks")
     parser.add_argument("--isolated",action="store_true",help="Resolve one remaining triangle pair at 16 samples per key")
     parser.add_argument("--queue",action="store_true",help=argparse.SUPPRESS)
@@ -186,4 +196,4 @@ if __name__=="__main__":
     units=discover(ASSETS)
     for case in args.cases:
         parent,key=case.split("/")
-        trial(units[key],args.version,parent,args.steps,args.queue,args.isolated,args.dense_debris)
+        trial(units[key],args.version,parent,args.steps,args.queue,args.isolated,args.dense_debris,args.leaf)

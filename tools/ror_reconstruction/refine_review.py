@@ -48,6 +48,24 @@ def valid_correction(candidate):
     return True
 
 
+def valid_binding(candidate):
+    """The local patch cannot lose a supporting pixel or reintroduce a contact."""
+    data=candidate.get("binding")
+    try:
+        audit=candidate["dense"]
+        a,b=data["before"],data["after"]
+        return (audit["substeps"]==16 and audit["samples"]==data["samples"]==candidate["samples"]*4
+                and clean_motion(candidate) and candidate["topology"]["rest_crossing_pairs"]==0
+                and 0<data["maximum_px"]<=1.5 and 0<=data["acceleration_px"]<=.65
+                and 0<len(data["times"])<=data["prior_contacts"]
+                and len(data["local_delta"])*16==data["samples"]
+                and 0<len(data["vertices"])==a["vertices"]==b["vertices"]<=64
+                and data["lost_pixels"]==0 and b["supported"]>=a["supported"]
+                and b["background"]<=a["background"])
+    except (TypeError,KeyError,IndexError):
+        return False
+
+
 def regressions(accepted,candidate):
     """Compare measured results only when the reference and the checks coincide."""
     if accepted["reference"]!=candidate["reference"] or accepted["samples"]!=candidate["samples"]:
@@ -66,6 +84,8 @@ def regressions(accepted,candidate):
     if accepted.get("dense") and (
             not candidate.get("dense") or candidate["dense"]["substeps"]<accepted["dense"]["substeps"]):
         flags.append("не хватает промежуточных проверок")
+    if candidate.get("binding") is not None and not valid_binding(candidate):
+        flags.append("смещение фрагмента")
     if candidate.get("isolated") and (not clean_motion(candidate) or
             candidate["topology"].get("rest_crossing_pairs",1)!=0):
         flags.append("остаточный контакт")
@@ -224,10 +244,11 @@ def build(versions,candidates=(),batch=None,snapshot=None,baseline=None):
             data["dense"]=dense_result(root,r["hashes"]["walk.glb"],geometry["crossing_pairs"],
                                        data["topology"].get("rest_crossing_pairs"))
             data["corrective"]=load("corrective.json")
+            data["binding"]=load("binding.json")
             data["isolated"]=load("isolated.json")
             data["replay"]=geometry.get("corrective")
             has_shells=any(x.get("substeps")==16 for x in data.get("islands") or [])
-            if (dense_queue or has_shells or data["oars"] or data["isolated"] or data["corrective"] is not None) and (not data["dense"] or data["dense"]["substeps"]!=16):
+            if (dense_queue or has_shells or data["oars"] or data["isolated"] or data["binding"] or data["corrective"] is not None) and (not data["dense"] or data["dense"]["substeps"]!=16):
                 print("Awaiting 16-way audit",folder,flush=True)
                 continue
             data.update(bones=geometry["bones"],controls=(folder/"controls.json").is_file())
@@ -299,6 +320,9 @@ def build(versions,candidates=(),batch=None,snapshot=None,baseline=None):
         if x["dense"]:
             z=x["dense"]
             note+=f' · <a href="{z["path"]}">Проверка между кадрами · {z["hits"]} из {z["samples"]} с пересечениями</a>'
+        if x.get("binding"):
+            z=x["binding"]
+            note+=f' · <a href="{base}binding.json">Кость {z["joint"]} · сдвиг до {z["maximum_px"]:.3f} пикс. · сохранено {z["before"]["supported"]} пикс.</a>'
         if x.get("isolated"):
             z=x["isolated"]
             note+=f' · <a href="{base}isolated.json">Контакт на отсчёте {1+z["substep"]} · сдвиг до {z["maximum_px"]:.3f} пикс.</a>'
