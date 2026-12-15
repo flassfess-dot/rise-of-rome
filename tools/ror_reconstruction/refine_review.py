@@ -824,7 +824,8 @@ def build(versions,candidates=(),batch=None,snapshot=None,baseline=None,motion=F
         film=manifest.with_suffix(".mp4")
         reel=json.loads(manifest.read_bytes())
         if not film.is_file() or sha(film)!=reel["sha256"]:continue
-        title={"rims416":"Две колесницы и фаланга · восемь направлений, спрайт и два экспорта",
+        title={"team421":"Парная упряжка и рыбак · восемь направлений, спрайт и два экспорта",
+               "rims416":"Две колесницы и фаланга · восемь направлений, спрайт и два экспорта",
                "rim407":"Смещение обода · полный оборот с шести сторон",
                "sweep375":"Пять обновлённых моделей · восемь направлений, спрайт и два экспорта",
                "contours327":"Предыдущая подборка · шесть моделей",
@@ -847,7 +848,7 @@ def build(versions,candidates=(),batch=None,snapshot=None,baseline=None,motion=F
                "surfaces":"Движение и складки · с предыдущей версией",
                "difficult":"Сложные ракурсы · проверка после правок",
                "wheels":"Колесницы · с предыдущей версией"}.get(manifest.stem[5:],manifest.stem[5:])
-        if manifest.stem in ("reel_sweep375","reel_rims416"):
+        if manifest.stem in ("reel_sweep375","reel_rims416","reel_team421"):
             markers=[]
             seen=set()
             for item in reel["chapters"]:
