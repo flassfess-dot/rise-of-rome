@@ -619,6 +619,38 @@ def motion_status(row):
     return ""
 
 
+def wheel_probes(root):
+    """Separate silhouette diagnostics from material experiments on a named earlier model."""
+    name="chariot_archer"
+    source=root/"rim_v403"/name/"walk.glb"
+    report=root/"gap_v500"/name
+    material=root/"metal_v464"/name
+    light=root/"glint_v428"/name
+    if not source.is_file() or not (report/"breakdown.json").is_file():return ""
+    digest=sha(source)
+    result=json.loads((report/"breakdown.json").read_bytes())
+    pic=report/"breakdown.png"
+    if (digest!=result["glb"] or not pic.is_file() or sha(pic)!=result["preview"]
+            or result["frames"]!=1440 or result["margin_px"]!=3):return ""
+    fixed=result["fraction"]["body"]+result["fraction"]["far"]
+    links=[f'<a href="gap_v500/{name}/breakdown.png">Карта расхождений</a>',
+           f'<a href="gap_v500/{name}/breakdown.json">Все 1 440 измерений</a>']
+    if (light/"stats.json").is_file() and (light/"experiment.mp4").is_file():
+        row=json.loads((light/"stats.json").read_bytes())
+        if row["glb"]==digest and row["sha256"]==sha(light/"experiment.mp4"):
+            links.append(f'<a href="glint_v428/{name}/experiment.mp4">Свет на спицах · видео</a>')
+    if all((material/k).is_file() for k in ("material.json","control.json","views.html","walk.glb")):
+        row=json.loads((material/"material.json").read_bytes())
+        test=json.loads((material/"control.json").read_bytes())
+        if row["original"]==digest and row["glb"]==test["glb"]==sha(material/"walk.glb") and len(test["views"])==26:
+            links.append(f'<a href="metal_v464/{name}/views.html">Металлический материал · 26 ракурсов</a>')
+    return ('<details><summary>Колесница с лучником · отдельные эксперименты с версией rim_v403</summary>'
+            f'<p>Правка одних колёс внутри их выпуклых оболочек с запасом в три пикселя оставляет как минимум {fixed:.1%} '
+            f'расхождений силуэта. Верхняя граница среднего IoU при этом условии — {result["bound"]:.2%}. '
+            'Опыты с освещением и материалом показаны отдельно от основной сборки.</p>'
+            '<p>'+" · ".join(links)+'</p></details>')
+
+
 def build(versions,candidates=(),batch=None,snapshot=None,baseline=None,motion=False):
     if snapshot is not None and not re.fullmatch(r"[a-z][a-z0-9_]{0,40}",snapshot):
         raise ValueError("Invalid snapshot name")
@@ -907,7 +939,8 @@ def build(versions,candidates=(),batch=None,snapshot=None,baseline=None,motion=F
         film=manifest.with_suffix(".mp4")
         reel=json.loads(manifest.read_bytes())
         if not film.is_file() or sha(film)!=reel["sha256"]:continue
-        title={"support495":"Слон, дровосек и носильщик камня · подгонка контура дровосека по 32 ракурсам",
+        title={"guarded503":"Колесница с лучником, гоплит и шахтёр · исходник и два экспорта с восьми сторон",
+               "support495":"Слон, дровосек и носильщик камня · подгонка контура дровосека по 32 ракурсам",
                "intervals480":"Слон, дровосек и носильщик камня · восемь направлений, спрайт и два экспорта",
                "folds465":"Носильщики, собиратель и пехотинец · восемь направлений, спрайт и два экспорта",
                "team421":"Парная упряжка и рыбак · восемь направлений, спрайт и два экспорта",
@@ -934,7 +967,7 @@ def build(versions,candidates=(),batch=None,snapshot=None,baseline=None,motion=F
                "surfaces":"Движение и складки · с предыдущей версией",
                "difficult":"Сложные ракурсы · проверка после правок",
                "wheels":"Колесницы · с предыдущей версией"}.get(manifest.stem[5:],manifest.stem[5:])
-        if manifest.stem in ("reel_sweep375","reel_rims416","reel_team421","reel_folds465","reel_intervals480","reel_support495"):
+        if manifest.stem in ("reel_sweep375","reel_rims416","reel_team421","reel_folds465","reel_intervals480","reel_support495","reel_guarded503"):
             markers=[]
             seen=set()
             for item in reel["chapters"]:
@@ -970,6 +1003,8 @@ def build(versions,candidates=(),batch=None,snapshot=None,baseline=None,motion=F
                        +"<br>".join(markers)+"</details>")+highlight
         else:
             highlight+=f'<p><a href="{film.name}">{title} · {reel["frames"]/reel["fps"]:.1f} с</a></p>'
+    wheel_note=wheel_probes(root)
+    if wheel_note:highlight=wheel_note+highlight
     if (root/"issues.mp4").is_file() and (root/"issues.json").is_file():
         reel=json.loads((root/"issues.json").read_bytes())
         if sha(root/"issues.mp4")==reel["sha256"]:
