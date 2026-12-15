@@ -11,7 +11,7 @@ from night_hull import native
 from night_worker import save,sha,throttle
 from refine_color import refine,replace_atlas,samples
 from refine_contours import Kernels
-from refine_correct import schedule
+from refine_correct import control_metadata,schedule
 from refine_deform import replay_error
 from refine_dense import inspect,result
 from refine_export import assess
@@ -121,7 +121,7 @@ def run(unit,parent,version,regions):
                 views=32,period=seq.period,threshold=28,remap=sha(dest/"openings.npz"))
     save(dest/"corrective.json",dict(parent=ref,guard=bounds,openings=info,attachment=item,
          replay_px=error,texture=settings,mean_px=float(np.linalg.norm(adjusted,axis=-1).mean()),
-         **{k:meta[k] for k in ("split","options","knots","samples","selected_step")}))
+         **control_metadata(meta)))
     assess(unit,seq,native(ROOT),angle,rec["bind"],rig,prev,dest,tick,4,True)
     inspect(version+"/"+name,unit,16)
 

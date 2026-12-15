@@ -9,7 +9,7 @@ import torch
 import trimesh
 
 from night_worker import sha
-from refine_correct import schedule,poses
+from refine_correct import control_metadata,schedule,poses
 from refine_correct_glb import animated_input,append_array,write_shapes
 from refine_guard_correct import triangle_ratios
 from refine_review import valid_correction,regressions
@@ -18,6 +18,16 @@ from rig_gltf import TO_GLTF,save_glb,read_glb,accessor
 
 
 class CorrectiveTests(unittest.TestCase):
+    def test_legacy_unsplit_controls_keep_their_source_settings(self):
+        meta=dict(options=dict(maximum=.75,knots=12),samples=720,knots=12,selected_step=50)
+        self.assertEqual(control_metadata(dict(meta,guard=[])),dict(meta,split=None))
+        exact=dict(meta,split=dict(inserted=200,maximum_px=.045))
+        self.assertEqual(control_metadata(exact),exact)
+        for key in meta:
+            missing=meta.copy()
+            del missing[key]
+            with self.assertRaises(KeyError):control_metadata(missing)
+
     def test_controls_are_cyclic_at_every_sampling_rate(self):
         for period,knots in [(30,4),(45,16),(60,24)]:
             keys=schedule(period,knots)

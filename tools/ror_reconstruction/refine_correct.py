@@ -7,6 +7,11 @@ from refine_contact import Contact
 from refine_subframe import affine
 
 
+def control_metadata(meta):
+    """Early rigs did not record a subdivision field on unsplit surfaces."""
+    return dict(split=meta.get("split"),**{k:meta[k] for k in ("options","knots","samples","selected_step")})
+
+
 def schedule(period,knots,samples=1):
     """Cyclic uniform cubic B-spline at keys, LINEAR glTF interpolation elsewhere."""
     if not 4<=knots<=period or samples<1:raise ValueError("Invalid phase basis")
