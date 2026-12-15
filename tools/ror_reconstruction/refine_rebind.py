@@ -65,7 +65,7 @@ def isolated_leaf(skin,verts):
     return j
 
 
-def local_masks(k,seq,angle,mesh,xyz,s):
+def local_masks(k,seq,angle,mesh,xyz,s,width=24):
     """Reuse the actual z-buffer of the rest of the model around this small shell."""
     o=seq.orbit
     n,size=len(mesh.vertices),o.canvas_size
@@ -77,7 +77,6 @@ def local_masks(k,seq,angle,mesh,xyz,s):
     cams=gpu(np.stack([np.column_stack([o.basis(d,angle),[*o.anchor,0]]) for d in range(32)]))
     projected=torch.empty((1,32,n,3),device=xyz.device)
     depth=torch.zeros((32,size,size),device=xyz.device,dtype=torch.int32)
-    width=24
     centres=[]
     front=[]
     targets=[]
@@ -103,7 +102,8 @@ def local_masks(k,seq,angle,mesh,xyz,s):
     fragment=torch.zeros_like(free,dtype=torch.int32)
     def draw(shift):
         moved=patch.clone()
-        moved[:,:,:,:2]+=(shift@cams[:,:2,:3].flatten(0,1).T).reshape(len(shift),32,1,2)
+        if shift.ndim==2:shift=shift[:,None]
+        moved[:,:,:,:2]+=(shift@cams[:,:2,:3].flatten(0,1).T).reshape(len(shift),-1,32,2).transpose(1,2)
         if moved[...,:2].max()>=width-1 or moved[...,:2].min()<=0:raise ValueError("Guard crop exceeded")
         fragment.zero_()
         k.call("depth",len(detail),32,len(xyz)//16,moved,detail,fragment,len(s),len(detail),width)

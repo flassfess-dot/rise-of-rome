@@ -140,7 +140,7 @@ class Anchors:
 
 
 def footprint(lib,seq,angle,before,after,data):
-    """Check all protected pixels on the reloaded GLBs, plus every 13x13 neighbourhood."""
+    """Check all protected pixels on the reloaded GLBs, plus the whole region around them."""
     from night_review import playback,pairs
     from night_worker import sha
     from collections import defaultdict
@@ -152,6 +152,8 @@ def footprint(lib,seq,angle,before,after,data):
               crossings=data["contacts"],joint=data["joint"],visible=len(data["visible"]),
               background=data["background"],protected=len(data["pins"]),lost=[],footprints=seq.period*32,
               source=sha(before),output=sha(after))
+    radius=13 if "turn" in data else 6
+    info["radius"]=radius
     stats=np.zeros((2,4),dtype=np.int64)
     for d in range(32):
         for p,((src,a),(_,b)) in enumerate(zip(pairs(lib,seq,original,angle,d),pairs(lib,seq,changed,angle,d))):
@@ -160,7 +162,7 @@ def footprint(lib,seq,angle,before,after,data):
                 if min(src[y,x,3],a[y,x,3])<=127:raise ValueError("The reference pixel did not survive reimport")
                 if b[y,x,3]<=127:info["lost"].append([p,d,x,y])
             x,y=data["positions"][p][d]
-            src,a,b=[m[max(y-6,0):y+7,max(x-6,0):x+7] for m in (src,a,b)]
+            src,a,b=[m[max(y-radius,0):y+radius+1,max(x-radius,0):x+radius+1] for m in (src,a,b)]
             ref=src[:,:,3]>127
             common=ref&(a[:,:,3]>127)&(b[:,:,3]>127)
             for i,image in enumerate((a,b)):

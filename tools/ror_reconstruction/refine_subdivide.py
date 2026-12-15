@@ -100,9 +100,10 @@ def midpoint_weights(mesh,skin,pairs):
 
 
 @torch.no_grad()
-def subdivide(mesh,skin,tick,length=1.28,tolerance=.07):
+def subdivide(mesh,skin,tick,length=1.28,tolerance=.07,locked=None):
     if not length>0 or not 0<tolerance<=.1:raise ValueError("Invalid distance limit")
     pairs=np.sort(np.asarray(mesh.edges_unique)[mesh.edges_unique_length>=length],axis=1)
+    if locked is not None:pairs=pairs[~np.isin(pairs,locked).any(1)]
     if not len(pairs):raise ValueError("No edges long enough to split")
     ids,w,err=midpoint_weights(mesh,skin,pairs)
     keep=err<=tolerance

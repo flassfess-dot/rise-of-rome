@@ -34,7 +34,7 @@ def replay_error(path,mesh,scale,points):
     return float(np.linalg.norm(actual-expected,axis=2).max())
 
 
-def source(src,unit,resurface=False):
+def source(src,unit,resurface=False,turn=False):
     if not verified(src):raise ValueError("Invalid input")
     require_plain_surface(src)
     if (src/"basket.json").is_file():raise ValueError("Needs a rigid carried-object constraint")
@@ -44,14 +44,15 @@ def source(src,unit,resurface=False):
     prev,_=previous(unit)
     if (rec["name"]!=unit.name or json.loads(json.dumps(seq.manifest()))!=rec["registration"]
             or sha(prev/"walk.glb")!=rec["previous_hash"]):raise ValueError("References changed")
-    dense=dense_result(ROOT/"experiments",rec["hashes"]["walk.glb"],geo["crossing_pairs"],0)
+    rest=rec["topology"]["rest_crossing_pairs"] if turn else 0
+    dense=dense_result(ROOT/"experiments",rec["hashes"]["walk.glb"],geo["crossing_pairs"],rest)
     if not dense or dense["substeps"]!=16 or (dense["peak"] and not resurface):
         raise ValueError("Requires a clean 16-way audit")
     if resurface and not dense["peak"]:raise ValueError("No crossing to refit")
     return rec,seq,prev
 
 
-def trial(unit,version,parent,options,split=None,queue=False,resurface=False):
+def trial(unit,version,parent,options,split=None,queue=False,resurface=False,turn=False):
     start=time.monotonic()
     name=unit.name
     def tick(v):print(name,round(time.monotonic()-start,1),v,flush=True)
@@ -61,8 +62,10 @@ def trial(unit,version,parent,options,split=None,queue=False,resurface=False):
     if queue and (dest/"parent.json").exists():
         plan=json.loads((dest/"parent.json").read_bytes())
         if plan["version"]!=parent or plan["hash"]!=sha(src/"walk.glb"):raise ValueError("Different source on resume")
+    if turn and resurface:raise ValueError("Choose only one patch method")
+    resurface=resurface or turn
     if resurface and queue:raise ValueError("Refit requires independent validation")
-    report,seq,prev=source(src,unit,resurface)
+    report,seq,prev=source(src,unit,resurface,turn)
     scale=seq.orbit.meters_per_pixel
     angle=report["angle"]
     mesh=load_surface(src,scale)
@@ -71,18 +74,26 @@ def trial(unit,version,parent,options,split=None,queue=False,resurface=False):
     split_info=None
     levels=[]
     anchors=None
+    locked=None
     if resurface:
         from refine_resurface import extract,Anchors,footprint
         from refine_subdivide import write_split
-        mesh,skin,detail=extract(seq,angle,mesh,skin,tick)
+        if turn:
+            from refine_turn import orient
+            before=mesh
+            mesh,skin,detail=orient(seq,angle,mesh,skin,tick)
+            turned=mesh,skin
+            locked=detail["vertices"]
+        else:
+            mesh,skin,detail=extract(seq,angle,mesh,skin,tick)
+            levels.append((mesh,skin,None))
         anchors=Anchors(seq,angle,detail["pins"])
-        levels.append((mesh,skin,None))
         torch.cuda.empty_cache()
     if split:
         from refine_subdivide import subdivide,write_split
         stages=[]
         for settings in split:
-            mesh,skin,edges,report_split=subdivide(mesh,skin,tick,**settings)
+            mesh,skin,edges,report_split=subdivide(mesh,skin,tick,locked=locked,**settings)
             levels.append((mesh,skin,edges))
             stages.append(report_split)
             torch.cuda.empty_cache()
@@ -90,8 +101,8 @@ def trial(unit,version,parent,options,split=None,queue=False,resurface=False):
                         inserted=sum(r["inserted"] for r in stages),
                         maximum_px=sum(r["maximum_px"] for r in stages),tolerance=sum(r["tolerance"] for r in stages))
     tick(("corrective",parent,options))
-    shapes,history,best=solve(seq,angle,mesh,skin,tick,anchors=anchors,**options)
-    if resurface:
+    shapes,history,best=solve(seq,angle,mesh,skin,tick,anchors=anchors,locked=locked,**options)
+    if resurface and not turn:
         shapes=anchors.refine(mesh,skin,shapes,options["maximum"],tick)
     shapes,points,bounds=guard(mesh,skin,shapes,tick,gradual=bool(split_info or resurface))
     if resurface:
@@ -99,6 +110,9 @@ def trial(unit,version,parent,options,split=None,queue=False,resurface=False):
         distances=anchors.distance(gpu(points))
         tick(('coverage',int((distances>=0.).sum()),float(distances.max())))
         if distances.max()>=0.:raise ValueError('Missing reference pixels')
+    if turn:
+        if np.any(shapes[:,locked]):raise ValueError("Shape correction altered the component")
+        if mesh.body_count!=before.body_count:raise ValueError("Component count changed")
     weights=schedule(seq.period,len(shapes))
     torch.cuda.empty_cache()
     dest.mkdir(parents=True,exist_ok=queue)
@@ -110,6 +124,15 @@ def trial(unit,version,parent,options,split=None,queue=False,resurface=False):
     np.savez(dest/"correction.npz",points=points,base=mesh.vertices,scale=scale,weights=weights,shape=shapes)
     base=dest/"unpainted.glb"
     original=src/"walk.glb"
+    if turn:
+        from refine_crease import write_rest
+        from refine_rebind import save_track
+        folder=dest/"oriented"
+        folder.mkdir()
+        write_rest(original,folder/"bind.glb",scale,before,turned[0])
+        save_track(folder/"bind.glb",folder/"walk.glb",scale,turned[1],detail["track"])
+        validate_parent(folder,*turned,scale)
+        original=folder/"walk.glb"
     if levels:
         for index,(surface,rig,edges) in enumerate(levels):
             folder=dest/f"refined_{index}"
@@ -133,6 +156,10 @@ def trial(unit,version,parent,options,split=None,queue=False,resurface=False):
     extra={}
     if resurface:
         audit=footprint(native(ROOT),seq,angle,src/"walk.glb",dest/"walk.glb",detail)
+        if turn:
+            audit["orientation"]=detail["turn"]
+            audit["orientation"]["frozen"]=True
+            save(dest/"track.json",detail["track"])
         tick(("patch",audit))
         extra["surface_patch"]=audit
         extra["texture"]=dict(passes=90,diffusion=.045,anchor=.003,robust_floor=1.6,focus=1.42)
@@ -145,6 +172,7 @@ def trial(unit,version,parent,options,split=None,queue=False,resurface=False):
 
 def main():
     parser=argparse.ArgumentParser()
+    parser.add_argument("--turn",action="store_true",help="Reorient a small component without removing or deforming it")
     parser.add_argument("--resurface",action="store_true",help="Refit a small intersecting shell on the surrounding surface")
     parser.add_argument("--queue",action="store_true",help=argparse.SUPPRESS)
     parser.add_argument("--version",required=True)
@@ -168,7 +196,7 @@ def main():
     else:os.environ["CUDA_VISIBLE_DEVICES"]=device
     torch.set_num_threads(1)
     units=discover(ASSETS)
-    options={k:v for k,v in vars(args).items() if k not in ("version","cases","subdivide","tolerance","second","queue","resurface")}
+    options={k:v for k,v in vars(args).items() if k not in ("version","cases","subdivide","tolerance","second","queue","resurface","turn")}
     split=[] if args.subdivide is None else [dict(length=args.subdivide,tolerance=args.tolerance)]
     if args.second:
         if not split or args.tolerance+args.second[1]>.10:
@@ -176,7 +204,7 @@ def main():
         split.append(dict(length=args.second[0],tolerance=args.second[1]))
     for case in args.cases:
         parent,key=case.split("/")
-        trial(units[key],args.version,parent,options,split,args.queue,args.resurface)
+        trial(units[key],args.version,parent,options,split,args.queue,args.resurface,args.turn)
         torch.cuda.empty_cache()
 
 

@@ -67,7 +67,7 @@ def smooth_barrier(mesh,base,strict=False):
     return loss
 
 
-def solve(seq,angle,mesh,skin,tick,steps=215,knots=12,weight=1.,focus=1.,samples=16,maximum=.4,rate=.004,strict=False,anchors=None):
+def solve(seq,angle,mesh,skin,tick,steps=215,knots=12,weight=1.,focus=1.,samples=16,maximum=.4,rate=.004,strict=False,anchors=None,locked=None):
     if steps<1 or samples not in (4,8,16):raise ValueError("Invalid pass")
     model=Silhouettes(seq,angle,mesh)
     active=Contact(model)
@@ -82,6 +82,7 @@ def solve(seq,angle,mesh,skin,tick,steps=215,knots=12,weight=1.,focus=1.,samples
     opt=torch.optim.Adam([shape],lr=rate)
     contact=(base[:,:,2]-base[:,:,2].amin(1,keepdim=True)).amin(0)
     cap=(.24+(maximum-.24)*(contact/4.).clamp(0,1)).expand(knots,-1).clone()
+    if locked is not None:cap[:,locked]=0.
     best=None
     history=[]
     view=None
