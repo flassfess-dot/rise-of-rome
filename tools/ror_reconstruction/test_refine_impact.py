@@ -33,6 +33,23 @@ class ImpactTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             constrained(mesh,sk,original,hits,.00005,iterations=1)
 
+    def test_four_way_change_map(self):
+        from PIL import Image
+        from refine_difference import change_panel
+        def row(mask):
+            im=Image.new("RGBA",(len(mask),1))
+            for i,alpha in enumerate(mask):im.putpixel((i,0),(0,0,0,255*alpha))
+            return im
+        img,box,measured=change_panel(row([1,1,1,1,0,0,0,0]),
+                                      row([0,0,1,1,0,0,1,1]),
+                                      row([0,1,0,1,0,1,0,1]))
+        self.assertEqual(measured,dict(fixed=2,remain=2,added=2))
+        self.assertEqual(box,(0,0,8,1))
+        self.assertEqual(img.getpixel((4,0))[-1],0)
+        self.assertEqual(img.getpixel((2,0)),(255,79,128,255))
+        self.assertEqual(img.getpixel((1,0)),(85,233,193,255))
+        self.assertEqual(img.getpixel((0,0)),(255,185,78,255))
+
     def test_difference(self):
         from PIL import Image
         from refine_difference import panel

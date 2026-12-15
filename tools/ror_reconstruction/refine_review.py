@@ -710,6 +710,14 @@ def build(versions,candidates=(),batch=None,snapshot=None,baseline=None,motion=F
             if isinstance(z.get("attachment"),dict) and valid_attachment(x):
                 item=z["attachment"]
                 note+=f' · защищено {item["locked"]} вершин, из них {item["rigid"]} на жёстких деталях'
+                if item.get("rim"):
+                    s=item["rim"]
+                    note+=f' · ошибка профиля спиц {s["prior"]:.4f} → {s["mae"]:.4f}, обе ступицы закреплены'
+                    record=root/"delta_v411"/name/"compare.json"
+                    if record.is_file() and record.with_suffix(".png").is_file():
+                        comparison=json.loads(record.read_bytes())
+                        if comparison.get("hashes")==[item["source"],item["output"]]:
+                            note+=f' · <a href="delta_v411/{name}/compare.png">Изменения силуэта в фазе {comparison["frame"]+1}</a>'
                 if item.get("section"):
                     s=item["section"]
                     note+=f' · ошибка профиля спиц {s["prior_mae"]:.4f} → {s["mae"]:.4f}'
@@ -816,7 +824,9 @@ def build(versions,candidates=(),batch=None,snapshot=None,baseline=None,motion=F
         film=manifest.with_suffix(".mp4")
         reel=json.loads(manifest.read_bytes())
         if not film.is_file() or sha(film)!=reel["sha256"]:continue
-        title={"sweep375":"Пять обновлённых моделей · восемь направлений, спрайт и два экспорта",
+        title={"rims416":"Две колесницы и фаланга · восемь направлений, спрайт и два экспорта",
+               "rim407":"Смещение обода · полный оборот с шести сторон",
+               "sweep375":"Пять обновлённых моделей · восемь направлений, спрайт и два экспорта",
                "contours327":"Предыдущая подборка · шесть моделей",
                "rim330":"Колёса крупным планом · полный оборот",
                "carriages":"Колесницы · с первой сборкой",
@@ -837,7 +847,7 @@ def build(versions,candidates=(),batch=None,snapshot=None,baseline=None,motion=F
                "surfaces":"Движение и складки · с предыдущей версией",
                "difficult":"Сложные ракурсы · проверка после правок",
                "wheels":"Колесницы · с предыдущей версией"}.get(manifest.stem[5:],manifest.stem[5:])
-        if manifest.stem=="reel_sweep375":
+        if manifest.stem in ("reel_sweep375","reel_rims416"):
             markers=[]
             seen=set()
             for item in reel["chapters"]:
