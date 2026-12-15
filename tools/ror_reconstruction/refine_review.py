@@ -10,6 +10,7 @@ from collections import defaultdict
 from refine_source import ROOT, ASSETS, discover
 from refine_suite import verified
 from refine_bind import result as bind_result
+from refine_dense import result as dense_result
 from night_worker import save,sha
 from night_batch import select
 
@@ -24,6 +25,11 @@ def regressions(accepted,candidate):
     if b["rgb_mae"]>a["rgb_mae"]:flags.append("цвет")
     if any(candidate[k]>accepted[k] for k in ["peak_pairs","hits","total_pairs"]):
         flags.append("пересечения")
+    if candidate.get("dense") and candidate["dense"]["peak"] and not candidate["peak_pairs"]:
+        flags.append("пересечения между стандартными отсчётами")
+    if accepted.get("dense") and not accepted["dense"]["peak"] and (
+            not candidate.get("dense") or candidate["dense"]["substeps"]<accepted["dense"]["substeps"]):
+        flags.append("не хватает промежуточных проверок")
     if accepted.get("wheels"):
         prior=accepted["wheels"]
         new=candidate.get("wheels")
@@ -122,6 +128,8 @@ def build(versions,candidates=(),batch=None,snapshot=None):
                 if report["registration"]==r["registration"]:
                     data["conflict"]=report["worst"]
             geometry=load("geometry.json")
+            data["dense"]=dense_result(root,r["hashes"]["walk.glb"],geometry["crossing_pairs"],
+                                       data["topology"].get("rest_crossing_pairs"))
             data.update(bones=geometry["bones"],controls=(folder/"controls.json").is_file())
             data.update(reference=hashlib.sha256(json.dumps([r["registration"],r["angle"],r["previous_hash"]],
                                     sort_keys=True).encode()).hexdigest(),
@@ -180,6 +188,9 @@ def build(versions,candidates=(),batch=None,snapshot=None):
         if bind_count is not None:
             url=x.get("bind_report",base+"geometry.json")
             note+=f' · <a href="{url}">В исходной позе пересечений {bind_count}</a>'
+        if x["dense"]:
+            z=x["dense"]
+            note+=f' · <a href="{z["path"]}">Проверка между кадрами · {z["hits"]} из {z["samples"]} с пересечениями</a>'
         if x["islands"]:
             n=sum(bool(part["removed"]) for part in x["islands"])
             note+=f' <a href="{base}islands.json">Убрано фрагментов · {n} из {len(x["islands"])}</a>'
@@ -194,7 +205,7 @@ def build(versions,candidates=(),batch=None,snapshot=None):
         if x["regressions"]:
             note+="<br>Оставлена предыдущая версия. Причина — "+", ".join(x["regressions"])
         if note:note=f'<div class="note">{note}</div>'
-        flag="risk" if x["peak_pairs"] or bind_count!=0 else "pass"
+        flag="risk" if x["peak_pairs"] or bind_count!=0 or (x["dense"] and x["dense"]["peak"]) else "pass"
         return f'''<tr class="{"alt" if alternate else "main"}"><td>{name}<small>{tag}</small></td>
         <td>{a["mean"]:.2%}</td><td><strong>{b["mean"]:.2%}</strong></td>
         <td>{b["worst"]:.2%}<small>D{b["view"]:02} · фаза {1+b["phase"]}</small></td>
@@ -235,6 +246,8 @@ def build(versions,candidates=(),batch=None,snapshot=None):
                "baskets":"Корзины · с первой сборкой",
                "fine_lines":"Лучники · с первой сборкой",
                "carriers":"Переноска груза · с первой сборкой",
+               "carrying91":"Носильщики · игровой спрайт и две версии шага",
+               "contacts91":"Носильщики · пересечения подола в движении",
                "surfaces":"Движение и складки · с предыдущей версией",
                "difficult":"Сложные ракурсы · проверка после правок",
                "wheels":"Колесницы · с предыдущей версией"}.get(manifest.stem[5:],manifest.stem[5:])
@@ -305,7 +318,9 @@ def build(versions,candidates=(),batch=None,snapshot=None):
     <details><summary>Как читать таблицу</summary><p>Среднее и минимум IoU рассчитаны по всем фазам с 32 направлений.
     «Низ» показывает нижнюю треть в двух профилях. RGB показывает среднюю ошибку цвета от 0 до 255
     на общих пикселях. В столбце «Пары» указаны пиковое число пересекающихся пар треугольников и
-    доля отсчётов с пересечениями в Blender. На фазу приходится четыре отсчёта.
+    доля отсчётов с пересечениями в Blender. На фазу приходится четыре стандартных отсчёта.
+    Для отдельных моделей ссылка «Проверка между кадрами» показывает результаты более частого контроля.
+    В общий счётчик чистых моделей входит и эта проверка, если она проведена.
     Для части носильщиков отдельно проверены исходники D00, D01, D16 и D31. Подпись «Исходник»
     указывает на кадр с наибольшей долей пикселей, для которых на любой проверенной глубине
     расходятся минимум три другие исходные маски при допуске в пиксель. Эти пиксели входят в IoU.

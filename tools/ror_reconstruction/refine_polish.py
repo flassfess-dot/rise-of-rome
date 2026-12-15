@@ -51,7 +51,7 @@ def validate_parent(src,mesh,skin,scale):
         raise ValueError("Source animation differs from GLB")
 
 
-def trial(name,version,parent,steps,review,precise=False,split=0,protect=False,settle=False,folds=False,islands=False,guide=False,profile=False,balance=0.,debris=False,controls=0,mend=False):
+def trial(name,version,parent,steps,review,precise=False,split=0,protect=False,settle=False,folds=False,islands=False,guide=False,profile=False,balance=0.,debris=False,controls=0,mend=False,lower=None,waist=(66.,60.),ease=False,rest=False,substeps=4):
     if settle:precise=True
     if steps<0 or (precise and steps==0):raise ValueError("Invalid pass length")
     start=time.monotonic()
@@ -71,6 +71,11 @@ def trial(name,version,parent,steps,review,precise=False,split=0,protect=False,s
     m=load_surface(src,seq.orbit.meters_per_pixel)
     skin=Skin.load(src/"skin.npz")
     validate_parent(src,m,skin,seq.orbit.meters_per_pixel)
+    if lower:
+        from refine_splice import transfer
+        m,skin,details=transfer((m,skin),lower,rec,seq,waist)
+        save(dest/"transfer.json",details)
+        tick(("joined",details))
     basket=None
     if (src/"basket.json").is_file():
         if steps or split:raise ValueError("Use the dedicated basket solver for silhouette fitting")
@@ -143,8 +148,13 @@ def trial(name,version,parent,steps,review,precise=False,split=0,protect=False,s
     if steps:
         m,skin,history=optimize(seq,m,skin,ang,tick,steps,polish=True,precise=precise,subdivided=bool(controls or split or settle or guide or profile or (balance and not rec['max_pairs'])),settle=settle,clearance=guard,balance=balance)
         torch.cuda.empty_cache()
+    if ease:
+        from refine_bend import ease as ease_motion
+        skin,details=ease_motion(m,skin,tick)
+        save(dest/"interpolation.json",details)
+        torch.cuda.empty_cache()
     from refine_subframe import repair
-    m,contacts=repair(m,skin,tick)
+    m,contacts=repair(m,skin,tick,iterations=125 if rest else 65,include_rest=rest,substeps=substeps)
     if folds:
         from refine_fair import finish
         if protect:raise ValueError("A protected parent has no folds")
@@ -162,7 +172,7 @@ def trial(name,version,parent,steps,review,precise=False,split=0,protect=False,s
     np.savez(dest/"surface.npz",v=m.vertices,f=m.faces)
     skin.save(dest/"skin.npz")
     save(dest/"history.json",history)
-    save(dest/"parent.json",dict(version=parent,hash=rec["hashes"]["walk.glb"],steps=steps,precise=precise,split=split,protect=protect,settle=settle,folds=folds,islands=islands,guide=guide,profile=profile,balance=balance,debris=debris,controls=controls,mend=mend))
+    save(dest/"parent.json",dict(version=parent,hash=rec["hashes"]["walk.glb"],steps=steps,precise=precise,split=split,protect=protect,settle=settle,folds=folds,islands=islands,guide=guide,profile=profile,balance=balance,debris=debris,controls=controls,mend=mend,lower=lower,waist=waist,ease=ease,rest=rest,substeps=substeps))
     if review:
         torch.cuda.empty_cache()
         export(unit,seq,lib,ang,bind,m,skin,prev,dest,tick)
@@ -188,6 +198,11 @@ if __name__=="__main__":
     parser.add_argument("--split",type=int,default=0,help="Maximum number of edge midpoints")
     parser.add_argument("--protect",action="store_true",help="Restore clean motion locally before export")
     parser.add_argument("--controls",type=int,default=0,help="Split this many high-residual surface controls")
+    parser.add_argument("--lower",help="Compatible carrying worker version/name for a waist join")
+    parser.add_argument("--waist",nargs=2,type=float,default=(66.,60.),metavar=("UPPER","LOWER"))
+    parser.add_argument("--ease",action="store_true",help="Shorten surface joint paths between key poses")
+    parser.add_argument("--substeps",type=int,choices=(4,8,16),default=4,help="Sampling density for contact correction")
+    parser.add_argument("--rest",action="store_true",help="Include the unposed mesh in subframe contact correction")
     parser.add_argument("--mend",action="store_true",help="Replace small self-intersecting patches with a checked triangulation")
     parser.add_argument("--debris",action="store_true",help="Audit disconnected intersecting fragments before fitting")
     parser.add_argument("--islands",action="store_true",help="Audit disconnected fragments with --steps 0")
@@ -200,4 +215,4 @@ if __name__=="__main__":
     parser.add_argument("--export",action="store_true")
     args=parser.parse_args()
     for name in args.names:
-        trial(name,args.version,args.parent,args.steps,args.export,args.precise,args.split,args.protect,args.settle,args.folds,args.islands,args.guide,args.profile,args.balance,args.debris,args.controls,args.mend)
+        trial(name,args.version,args.parent,args.steps,args.export,args.precise,args.split,args.protect,args.settle,args.folds,args.islands,args.guide,args.profile,args.balance,args.debris,args.controls,args.mend,args.lower,args.waist,args.ease,args.rest,args.substeps)

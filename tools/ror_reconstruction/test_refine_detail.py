@@ -262,5 +262,116 @@ class DetailTests(unittest.TestCase):
         self.assertLessEqual(np.abs(section-1.).max(),.115)
 
 
+class GaitTests(unittest.TestCase):
+    @staticmethod
+    def band(n=24):
+        from refine_fit import Skin
+        z=np.arange(-15.,16.,3.)
+        a=2*np.pi*np.arange(n)/n
+        x=np.stack((8*np.cos(a),8*np.sin(a)),axis=1)
+        v=np.vstack([np.column_stack((x,np.full(n,h))) for h in z])
+        v=np.vstack([v,[0,0,z[0]],[0,0,z[-1]]])
+        faces=[]
+        for i in range(n):
+            j=(i+1)%n
+            for k in range(len(z)-1):
+                u,w=i+k*n,j+k*n
+                faces.extend([[u,w,w+n],[u,w+n,u+n]])
+            faces.extend([[len(v)-2,j,i],[len(v)-1,i+(len(z)-1)*n,j+(len(z)-1)*n]])
+        m=trimesh.Trimesh(v,faces,process=False)
+        s=Skin(["Root","Surface.001"],[-1,0],np.zeros((2,3)),np.ones((2,3)),
+               np.tile([0,1,0,0],(len(v),1)),np.tile([.3,.7,0.,0.],(len(v),1)),
+               np.tile(np.eye(3),(3,2,1,1)),np.zeros((3,2,3)))
+        return m,s
+
+    def test_transfer_keeps_one_watertight_component_and_global_key_motion(self):
+        from refine_splice import splice
+        m,s=self.band(23)
+        b,r=self.band(26)
+        s.pos[1,1]=[.8,.4,.1]
+        r.pos[2,1]=[-.1,-.4,.4]
+        new,skin,a=splice((m,s),(b,r),4.5,-4.5)
+        self.assertTrue(new.is_volume and new.is_watertight and new.is_winding_consistent)
+        self.assertEqual((new.euler_number,new.body_count),(2,1))
+        self.assertEqual(a["added"],sum(a["rings"]))
+        self.assertEqual(skin.parents.count(-1),1)
+        self.assertEqual(len(set(skin.names)),len(skin.names))
+        self.assertTrue(np.allclose(skin.weights.sum(1),1.))
+        key=skin.points(new.vertices)
+        self.assertTrue(np.allclose(key[:,new.vertices[:,2]>14],s.points(m.vertices)[:,m.vertices[:,2]>14]))
+        self.assertTrue(np.allclose(key[:,new.vertices[:,2]<-14],r.points(b.vertices)[:,b.vertices[:,2]<-14]))
+        self.assertTrue(np.allclose(subposes(skin)[1][::4],skin.pos))
+
+    def test_waist_rejects_bad_rings_or_incompatible_donors(self):
+        from refine_splice import splice,transfer,merge
+        a=self.band()
+        with self.assertRaises(ValueError):splice(a,a,0,1)
+        with self.assertRaises(ValueError):splice(a,a,81,75)
+        with self.assertRaises(ValueError):transfer(a,"source/elephant",{"name":"villager_hunter_carry"},None,())
+        with self.assertRaises(ValueError):merge(a[1],replace(a[1],world=a[1].world[:-1]))
+        with self.assertRaises(ValueError):merge(a[1],replace(a[1],names=["x"]*255))
+
+    def test_reroot_preserves_all_keys_and_anatomical_chains(self):
+        from refine_bend import reroot
+        _,s=self.band()
+        w=np.tile(np.eye(3),(3,5,1,1))
+        w[:,1]=Rotation.from_euler("z",[0.,93.,-30.],degrees=True).as_matrix()
+        p=np.zeros((3,5,3))
+        p[:,2,0]=3.
+        s=replace(s,names=["Root","Surface.001","Surface.002","Thigh.R","Shin.R"],
+                  parents=[-1,0,1,0,3],pos=p,world=w)
+        new=reroot(s,range(1,5))
+        self.assertEqual(new.parents,[-1,0,0,0,3])
+        self.assertEqual(s.parents,[-1,0,1,0,3])
+        for a,b in zip(subposes(s),subposes(new)):
+            self.assertTrue(np.allclose(a[::4],b[::4]))
+        self.assertGreater(np.linalg.norm(subposes(s)[1][2,2]-subposes(new)[1][2,2]),.1)
+
+    def test_finer_samples_cannot_lose_contacts_or_come_from_another_rig(self):
+        from refine_dense import result
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            key="f"*64
+            def publish(k,hit):
+                counts=[0]*k
+                counts[hit]=2
+                obj=dict(glb=key,counts=counts,substeps=k,period=1,samples=k,rest=0,
+                         loop_m=0.,peak=2,hits=1,total=2)
+                out=root/"dense"/str(k)/(key+".json")
+                out.parent.mkdir(parents=True,exist_ok=True)
+                out.write_text(json.dumps(obj))
+            self.assertIsNone(result(root,key,[0]*4,0))
+            publish(8,3)
+            self.assertEqual(result(root,key,[0]*4,0)["peak"],2)
+            publish(16,6)
+            self.assertEqual(result(root,key,[0]*4,0)["samples"],16)
+            publish(16,7)
+            with self.assertRaises(ValueError):result(root,key,[0]*4,0)
+            with self.assertRaises(ValueError):result(root,key,[0,0,1,0],0)
+            with self.assertRaises(ValueError):result(root,key,[0]*4,1)
+            with self.assertRaises(ValueError):result(root,"../bad",[0]*4,0)
+
+    def test_alert_on_subframe_crossings_hidden_between_quarters(self):
+        row=dict(reference="same",samples=180,peak_pairs=0,hits=0,total_pairs=0,loop=0.,
+                 topology=dict(boundary_edges=0,edges_over_two_faces=0,**{"rest_area_under_1e-12_m2":0}),
+                 after=dict(mean=.98,worst=.94,bottom=.95,rgb_mae=17.))
+        less=dict(row,dense=dict(substeps=8,peak=0))
+        more=dict(row,dense=dict(substeps=16,peak=0))
+        self.assertTrue(regressions(more,row))
+        self.assertTrue(regressions(more,less))
+        self.assertTrue(regressions(row,dict(row,dense=dict(substeps=8,peak=1))))
+        self.assertEqual(regressions(less,more),[])
+
+    @unittest.skipUnless(torch.cuda.is_available(),"CUDA required")
+    def test_bind_check_leaves_clean_geometry_alone(self):
+        from refine_subframe import repair
+        m,s=self.band()
+        for k in (4,8,16):
+            updated,log=repair(m,s,lambda x:None,include_rest=True,substeps=k)
+            self.assertEqual(log,[[0,0,0,0]])
+            self.assertIs(m,updated)
+        with self.assertRaises(ValueError):repair(m,s,lambda x:None,substeps=3)
+
+
 if __name__=="__main__":
     unittest.main()

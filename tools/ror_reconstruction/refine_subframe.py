@@ -33,22 +33,27 @@ def subposes(skin,substeps=4):
             np.stack(ps,1).reshape(-1,bones,3))
 
 
-def affine(skin):
+def affine(skin,substeps=4):
     # The linear part for each vertex can be cached because the solver
     # changes the rest positions only, leaving all joint motion unchanged.
-    r,p=subposes(skin)
+    r,p=subposes(skin,substeps)
     shift=p-(r@skin.joints[None,:,:,None])[...,0]
     M=gpu(np.concatenate([r,shift[...,None]],axis=-1))
     w=gpu(skin.weights)
     ids=gpu(skin.ids,torch.long)
     result=torch.zeros((len(M),len(ids),3,4),device="cuda")
     for k in range(4):
-        result.add_(M[:,ids[:,k]]*w[None,:,k,None,None])
+        for i in range(0,len(M),96):
+            result[i:i+96].add_(M[i:i+96,ids[:,k]]*w[None,:,k,None,None])
     return result
 
 
-def repair(mesh,skin,tick,iterations=65):
-    field=affine(skin)
+def repair(mesh,skin,tick,iterations=65,include_rest=False,substeps=4):
+    if substeps not in (4,8,16):raise ValueError('Expected 4, 8 or 16 samples per interval')
+    field=affine(skin,substeps)
+    if include_rest:
+        identity=torch.eye(3,4,device=field.device).expand(1,field.shape[1],3,4)
+        field=torch.cat((field,identity))
     base=gpu(mesh.vertices)
     model=SimpleNamespace(k=Kernels(),faces=gpu(mesh.faces,torch.int32))
     contacts=Contact(model)
@@ -76,15 +81,16 @@ def repair(mesh,skin,tick,iterations=65):
     for it in range(iterations+1):
         moved=original+(L@delta[None,:,:,None])[...,0]
         if it%4==0 or it==iterations:
-            contacts.refresh(moved.detach().contiguous())
+            pairs=contacts.refresh(moved.detach().contiguous())
             peak,total=contacts.peak,contacts.total
             if it==0 or it%12==0 or it==iterations or not total:
                 tick(("contact",it,peak,total))
-            history.append([it,peak,total])
+            rest_pairs=int((pairs[:,0]==len(moved)-1).sum()) if include_rest else 0
+            history.append([it,peak,total]+([rest_pairs] if include_rest else []))
             # Avoid moving the entire surface to resolve deep topology defects.
             if total>18000:break
             key=(total,peak)
-            if best is None or key<best[0]:
+            if (best is None or key<best[0]) and (not include_rest or rest_pairs<=history[0][3]):
                 best=(key,delta.detach().clone())
             if not total:break
         if it==iterations:break
