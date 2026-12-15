@@ -34,7 +34,7 @@ def replay_error(path,mesh,scale,points):
     return float(np.linalg.norm(actual-expected,axis=2).max())
 
 
-def source(src,unit):
+def source(src,unit,resurface=False):
     if not verified(src):raise ValueError("Invalid input")
     require_plain_surface(src)
     if (src/"basket.json").is_file():raise ValueError("Needs a rigid carried-object constraint")
@@ -45,11 +45,13 @@ def source(src,unit):
     if (rec["name"]!=unit.name or json.loads(json.dumps(seq.manifest()))!=rec["registration"]
             or sha(prev/"walk.glb")!=rec["previous_hash"]):raise ValueError("References changed")
     dense=dense_result(ROOT/"experiments",rec["hashes"]["walk.glb"],geo["crossing_pairs"],0)
-    if not dense or dense["substeps"]!=16 or dense["peak"]:raise ValueError("Requires a clean 16-way audit")
+    if not dense or dense["substeps"]!=16 or (dense["peak"] and not resurface):
+        raise ValueError("Requires a clean 16-way audit")
+    if resurface and not dense["peak"]:raise ValueError("No crossing to refit")
     return rec,seq,prev
 
 
-def trial(unit,version,parent,options,split=None,queue=False):
+def trial(unit,version,parent,options,split=None,queue=False,resurface=False):
     start=time.monotonic()
     name=unit.name
     def tick(v):print(name,round(time.monotonic()-start,1),v,flush=True)
@@ -59,7 +61,8 @@ def trial(unit,version,parent,options,split=None,queue=False):
     if queue and (dest/"parent.json").exists():
         plan=json.loads((dest/"parent.json").read_bytes())
         if plan["version"]!=parent or plan["hash"]!=sha(src/"walk.glb"):raise ValueError("Different source on resume")
-    report,seq,prev=source(src,unit)
+    if resurface and queue:raise ValueError("Refit requires independent validation")
+    report,seq,prev=source(src,unit,resurface)
     scale=seq.orbit.meters_per_pixel
     angle=report["angle"]
     mesh=load_surface(src,scale)
@@ -67,6 +70,14 @@ def trial(unit,version,parent,options,split=None,queue=False):
     validate_parent(src,mesh,skin,scale)
     split_info=None
     levels=[]
+    anchors=None
+    if resurface:
+        from refine_resurface import extract,Anchors,footprint
+        from refine_subdivide import write_split
+        mesh,skin,detail=extract(seq,angle,mesh,skin,tick)
+        anchors=Anchors(seq,angle,detail["pins"])
+        levels.append((mesh,skin,None))
+        torch.cuda.empty_cache()
     if split:
         from refine_subdivide import subdivide,write_split
         stages=[]
@@ -79,8 +90,15 @@ def trial(unit,version,parent,options,split=None,queue=False):
                         inserted=sum(r["inserted"] for r in stages),
                         maximum_px=sum(r["maximum_px"] for r in stages),tolerance=sum(r["tolerance"] for r in stages))
     tick(("corrective",parent,options))
-    shapes,history,best=solve(seq,angle,mesh,skin,tick,**options)
-    shapes,points,bounds=guard(mesh,skin,shapes,tick,gradual=bool(split_info))
+    shapes,history,best=solve(seq,angle,mesh,skin,tick,anchors=anchors,**options)
+    if resurface:
+        shapes=anchors.refine(mesh,skin,shapes,options["maximum"],tick)
+    shapes,points,bounds=guard(mesh,skin,shapes,tick,gradual=bool(split_info or resurface))
+    if resurface:
+        from refine_contours import gpu
+        distances=anchors.distance(gpu(points))
+        tick(('coverage',int((distances>=0.).sum()),float(distances.max())))
+        if distances.max()>=0.:raise ValueError('Missing reference pixels')
     weights=schedule(seq.period,len(shapes))
     torch.cuda.empty_cache()
     dest.mkdir(parents=True,exist_ok=queue)
@@ -92,7 +110,7 @@ def trial(unit,version,parent,options,split=None,queue=False):
     np.savez(dest/"correction.npz",points=points,base=mesh.vertices,scale=scale,weights=weights,shape=shapes)
     base=dest/"unpainted.glb"
     original=src/"walk.glb"
-    if split_info:
+    if levels:
         for index,(surface,rig,edges) in enumerate(levels):
             folder=dest/f"refined_{index}"
             folder.mkdir(exist_ok=queue)
@@ -101,14 +119,24 @@ def trial(unit,version,parent,options,split=None,queue=False):
             original=folder/"walk.glb"
     write_shapes(original,base,scale,mesh,shapes,weights)
     tick("Retaining UVs and refining the shared texture")
-    rays,raw=samples(seq,angle,base,rows=seq.period,cap=12_000_000)
-    tex=refine(raw,rays,passes=18,diffusion=.08,anchor=.08)
+    rays,raw=samples(seq,angle,base,rows=seq.period,cap=12_000_000,
+                     patches=detail["positions"] if resurface else None)
+    if resurface:
+        tex=refine(raw,rays,passes=90,diffusion=.045,anchor=.003,robust_floor=1.6)
+    else:
+        tex=refine(raw,rays,passes=18,diffusion=.08,anchor=.08)
     replace_atlas(base,dest/"walk.glb",tex)
     del rays
     torch.cuda.empty_cache()
     error=replay_error(dest/"walk.glb",mesh,scale,points)
     if not error<=.008:raise ValueError(f"Incorrect replay at keys: {error}")
-    save(dest/"corrective.json",dict(parent=ref,options=options,selected_step=best,
+    extra={}
+    if resurface:
+        audit=footprint(native(ROOT),seq,angle,src/"walk.glb",dest/"walk.glb",detail)
+        tick(("patch",audit))
+        extra["surface_patch"]=audit
+        extra["texture"]=dict(passes=90,diffusion=.045,anchor=.003,robust_floor=1.6,focus=1.42)
+    save(dest/"corrective.json",dict(parent=ref,options=options,selected_step=best,**extra,
          knots=len(shapes),samples=seq.period*16,guard=bounds,split=split_info,replay_px=error,
          mean_px=float(np.linalg.norm(shapes,axis=-1).mean())))
     assess(unit,seq,native(ROOT),angle,report["bind"],skin,prev,dest,tick,4,True)
@@ -117,6 +145,7 @@ def trial(unit,version,parent,options,split=None,queue=False):
 
 def main():
     parser=argparse.ArgumentParser()
+    parser.add_argument("--resurface",action="store_true",help="Refit a small intersecting shell on the surrounding surface")
     parser.add_argument("--queue",action="store_true",help=argparse.SUPPRESS)
     parser.add_argument("--version",required=True)
     parser.add_argument("--subdivide",type=float,metavar="LENGTH",help="Split stable edges at least this long in source pixels")
@@ -139,7 +168,7 @@ def main():
     else:os.environ["CUDA_VISIBLE_DEVICES"]=device
     torch.set_num_threads(1)
     units=discover(ASSETS)
-    options={k:v for k,v in vars(args).items() if k not in ("version","cases","subdivide","tolerance","second","queue")}
+    options={k:v for k,v in vars(args).items() if k not in ("version","cases","subdivide","tolerance","second","queue","resurface")}
     split=[] if args.subdivide is None else [dict(length=args.subdivide,tolerance=args.tolerance)]
     if args.second:
         if not split or args.tolerance+args.second[1]>.10:
@@ -147,7 +176,7 @@ def main():
         split.append(dict(length=args.second[0],tolerance=args.second[1]))
     for case in args.cases:
         parent,key=case.split("/")
-        trial(units[key],args.version,parent,options,split,args.queue)
+        trial(units[key],args.version,parent,options,split,args.queue,args.resurface)
         torch.cuda.empty_cache()
 
 

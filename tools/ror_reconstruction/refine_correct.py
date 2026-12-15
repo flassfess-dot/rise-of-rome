@@ -67,7 +67,7 @@ def smooth_barrier(mesh,base,strict=False):
     return loss
 
 
-def solve(seq,angle,mesh,skin,tick,steps=215,knots=12,weight=1.,focus=1.,samples=16,maximum=.4,rate=.004,strict=False):
+def solve(seq,angle,mesh,skin,tick,steps=215,knots=12,weight=1.,focus=1.,samples=16,maximum=.4,rate=.004,strict=False,anchors=None):
     if steps<1 or samples not in (4,8,16):raise ValueError("Invalid pass")
     model=Silhouettes(seq,angle,mesh)
     active=Contact(model)
@@ -75,6 +75,7 @@ def solve(seq,angle,mesh,skin,tick,steps=215,knots=12,weight=1.,focus=1.,samples
     field=affine(skin,samples)
     v=gpu(mesh.vertices)
     base=(field[...,:3]@v[None,:,:,None])[...,0]+field[...,3]
+    if anchors is not None:anchors.prepare(base[::samples],model.faces)
     barrier=smooth_barrier(mesh,base[::samples],strict)
     targets=smooth_barrier(mesh,v.expand(knots,-1,-1),strict)
     shape=torch.zeros((knots,len(v),3),device=v.device,requires_grad=True)
@@ -110,13 +111,18 @@ def solve(seq,angle,mesh,skin,tick,steps=215,knots=12,weight=1.,focus=1.,samples
         surface=(.027-.021*frac)*control+(b1+b2)*(.14+.8*frac**2) if strict else .075*control
         loss=(1.-.88*frac**2)*(weight*reg+.0005*stability+.0002*shape.square().sum())+surface
         loss=loss+6.*contact_loss(active,field,base,weights,shape)
+        if anchors is not None:loss=loss+(.5+.7*frac)*anchors.loss(xyz)
         if it%10==0 or it==steps:
             row=dict(step=it,iou=float(score.mean()),low=float(score.min()),hits=active.total,
                      peak=active.peak,flips=int(flips),side=float(score[:,view].mean()),
                      count=int((score>=.99).sum()),maximum=float((xyz-base[::samples]).norm(dim=2).max()))
+            if anchors is not None:
+                dist=anchors.distance(key)
+                row.update(uncovered=int((dist>=0.).sum()),gap=float(dist.max()))
             if not np.isfinite(float(loss.detach())):raise ValueError("Invalid fit")
             history.append(row)
             merit=row['iou']+(.0007 if strict else .02)*(row['low']-history[0]['low'])-.0000004*active.total-.000002*row['flips']
+            if anchors is not None:merit-=.00025*row["uncovered"]+.0002*max(0.,row["gap"])
             if best is None or merit>best[0]:best=merit,shape.detach().clone(),it
             if it%50==0 or it==steps:tick(row)
         if it==steps:break

@@ -14,7 +14,7 @@ def sample_indices(total,cap,device):
     return torch.arange(cap,dtype=torch.long,device=device)*total//cap
 
 
-def samples(seq, angle, binary, rows=12, cap=6_000_000):
+def samples(seq, angle, binary, rows=12, cap=6_000_000, patches=None):
     k=Kernels()
     xyz,faces,uv,rgb,_=playback(binary)
     o=seq.orbit
@@ -35,7 +35,17 @@ def samples(seq, angle, binary, rows=12, cap=6_000_000):
         valid=(ref[:,:,:,3]>127)&(coords[:,:,:,0]>=0)
         # Reject background samples near disocclusions. Penalise oblique mismatches
         # through a robust colour loss rather than reprojecting new imagery.
-        rays.append(torch.cat([coords[valid],ref[valid][:,:3]],dim=1))
+        values=torch.cat([coords[valid],ref[valid][:,:3]],dim=1)
+        if patches is not None:
+            # Give a repaired region comparable influence to the many other
+            # views of these texels. Targets are always original game pixels.
+            centre=gpu(patches[p],torch.long)
+            r=torch.arange(s,device="cuda")
+            patch=((r[None,None,:]-centre[:,0,None,None]).abs()<=6)&(
+                   (r[None,:,None]-centre[:,1,None,None]).abs()<=6)
+            weight=1.+.42*patch[valid].float()
+            values=torch.cat([values,weight[:,None]],dim=1)
+        rays.append(values)
     rays=torch.cat(rays)
     if not len(rays):raise ValueError("No visible atlas samples")
     if len(rays)>cap:
@@ -44,7 +54,7 @@ def samples(seq, angle, binary, rows=12, cap=6_000_000):
     return rays,rgb
 
 
-def refine(base,rays,passes=10,diffusion=0.,anchor=.12):
+def refine(base,rays,passes=10,diffusion=0.,anchor=.12,robust_floor=8.):
     size=len(base)
     tex=gpu(base.copy()).reshape(-1,3)
     original=tex.clone()
@@ -56,17 +66,19 @@ def refine(base,rays,passes=10,diffusion=0.,anchor=.12):
         idx=lo[:,1]*size+lo[:,0]
         ids=torch.stack([idx,idx+1,idx+size,idx+size+1],dim=1)
         w=torch.stack([(1-x)*(1-y),x*(1-y),(1-x)*y,x*y],dim=1)
-        batches.append((ids,w,part[:,2:]))
+        batches.append((ids,w,part[:,2:5],part[:,5:6] if part.shape[1]==6 else None))
     for it in range(passes+1):
         gradient=torch.zeros_like(tex)
         count=torch.zeros_like(tex)
         total=0
-        for ids,w,ref in batches:
+        for ids,w,ref,priority in batches:
             pred=(tex[ids]*w[:,:,None]).sum(1)
             err=ref-pred
             total=total+err.abs().sum()
             # IRLS per colour channel. A small prior protects underobserved texels.
-            robust=(1+err.square()/(18 if it<3 else 8)**2).rsqrt()
+            scale=18. if it<3 else 8.+(robust_floor-8.)*min(1.,(it-3)/max(1.,.65*passes))
+            robust=(1+err.square()/scale**2).rsqrt()
+            if priority is not None:robust*=priority
             coeff=w[:,:,None]*robust[:,None,:]
             gradient.index_add_(0,ids.flatten(),(err[:,None,:]*coeff).reshape(-1,3))
             count.index_add_(0,ids.flatten(),coeff.reshape(-1,3))
@@ -78,7 +90,8 @@ def refine(base,rays,passes=10,diffusion=0.,anchor=.12):
         # Nearby unobserved texels fill gaps between rays in the UV map.
         delta=(tex-original).T.reshape(1,3,size,size)
         smooth=torch.nn.functional.avg_pool2d(delta,3,1,1,count_include_pad=False)
-        tex.add_((smooth-delta).reshape(3,-1).T*(.68/(1+count)))
+        prior=(min(1.,.04+2.*(1.-it/max(1,passes))**2) if robust_floor<8. else 1.)
+        tex.add_((smooth-delta).reshape(3,-1).T*(.68*prior/(1+count)))
         if diffusion:
             # Diffuse unreliable high-frequency differences across nearby UV samples.
             # A robust penalty permits real material edges to remain discontinuous.
@@ -86,7 +99,7 @@ def refine(base,rays,passes=10,diffusion=0.,anchor=.12):
             smooth=torch.nn.functional.avg_pool2d(x,3,1,1,count_include_pad=False)
             deviation=(smooth-x).reshape(3,-1).T
             spatial=(1+deviation.square().mean(1,keepdims=True)/28**2).rsqrt()
-            tex.add_(diffusion*deviation*spatial/(1.+.45*count))
+            tex.add_(diffusion*prior*deviation*spatial/(1.+.45*count))
         tex.clamp_(0,255)
     return tex.round().byte().cpu().numpy().reshape(size,size,3)
 

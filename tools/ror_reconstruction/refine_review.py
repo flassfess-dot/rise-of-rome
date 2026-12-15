@@ -19,11 +19,35 @@ def clean_motion(row):
     return not row["peak_pairs"] and not (row.get("dense") or {}).get("peak",0)
 
 
+def valid_surface_patch(candidate):
+    """Require the refitted neighbourhood to preserve every supported silhouette pixel."""
+    data=candidate.get("corrective") or {}
+    if "surface_patch" not in data:return True
+    try:
+        patch=data["surface_patch"]
+        a,b=patch["before"],patch["after"]
+        frames=candidate["samples"]*8
+        if not (patch["source"]==data["parent"]["hash"] and patch["output"]==candidate["glb"]
+                and patch["footprints"]==frames and patch["samples"]==candidate["samples"]*4
+                and 0<patch["vertices"]<=64 and 0<patch["diameter_px"]<=8
+                and patch["crossings"]>0 and patch["lost"]==[]
+                and 0<patch["protected"]<=min(patch["background"],.03*frames)
+                and patch["protected"]<=patch["visible"]<=frames
+                and 0<a["common"]==b["common"]
+                and 0<=b["rgb_mae"]<=a["rgb_mae"]<=255 and 0<=a["iou"]<=b["iou"]<=1):
+            return False
+        return all(r["common"]<=r["pixels"]<=r["union"] and r["iou"]==r["pixels"]/r["union"]
+                   for r in (a,b))
+    except (TypeError,KeyError,IndexError,ZeroDivisionError):
+        return False
+
+
 def valid_correction(candidate):
     """Both replays must independently reproduce the same bounded cyclic controls."""
     data=candidate.get("corrective") or {}
     dense=candidate.get("dense") or {}
     count=candidate["samples"]
+    if not valid_surface_patch(candidate):return False
     try:
         last=data["guard"][-1]
         k=data["knots"]
@@ -112,6 +136,9 @@ def regressions(accepted,candidate):
         flags.append("остаточный контакт")
     if candidate.get("corrective") is not None and not valid_correction(candidate):
         flags.append("контроль формы шага")
+    patch=(candidate.get("corrective") or {}).get("surface_patch")
+    if patch and (not isinstance(patch,dict) or patch.get("source")!=accepted.get("glb")):
+        flags.append("другая исходная поверхность")
     if accepted.get("oars") or candidate.get("oars"):
         audit=candidate.get("dense") or {}
         row=audit.get("rowing")
@@ -357,6 +384,9 @@ def build(versions,candidates=(),batch=None,snapshot=None,baseline=None):
         if x.get("corrective") and x["corrective"].get("guard"):
             z=x["corrective"]
             last=z["guard"][-1]
+            if isinstance(z.get("surface_patch"),dict) and valid_surface_patch(x):
+                patch=z["surface_patch"]
+                note+=f' · Восстановлено точек контура {patch["protected"]} из {patch["protected"]} · IoU участка {patch["before"]["iou"]:.2%} → {patch["after"]["iou"]:.2%}'
             note+=f' · <a href="{base}corrective.json">Поправки к шагу · {z["knots"]} опорных форм</a>'
             note+=f' · макс. смещение {last["maximum_px"]:.3f} пикс. · у земли {last["support_px"]:.3f} пикс.'
             if z.get("split"):note+=f' · добавлено вершин {z["split"]["inserted"]}'
