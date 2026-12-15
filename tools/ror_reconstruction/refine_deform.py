@@ -49,13 +49,16 @@ def source(src,unit):
     return rec,seq,prev
 
 
-def trial(unit,version,parent,options,split=None):
+def trial(unit,version,parent,options,split=None,queue=False):
     start=time.monotonic()
     name=unit.name
     def tick(v):print(name,round(time.monotonic()-start,1),v,flush=True)
     src=output_folder(parent,name)
     dest=output_folder(version,name)
-    if dest.exists():raise FileExistsError(dest)
+    if dest.exists() and (not queue or (dest/"report.json").exists()):raise FileExistsError(dest)
+    if queue and (dest/"parent.json").exists():
+        plan=json.loads((dest/"parent.json").read_bytes())
+        if plan["version"]!=parent or plan["hash"]!=sha(src/"walk.glb"):raise ValueError("Different source on resume")
     report,seq,prev=source(src,unit)
     scale=seq.orbit.meters_per_pixel
     angle=report["angle"]
@@ -80,7 +83,7 @@ def trial(unit,version,parent,options,split=None):
     shapes,points,bounds=guard(mesh,skin,shapes,tick,gradual=bool(split_info))
     weights=schedule(seq.period,len(shapes))
     torch.cuda.empty_cache()
-    dest.mkdir(parents=True)
+    dest.mkdir(parents=True,exist_ok=queue)
     ref=dict(version=parent,hash=report["hashes"]["walk.glb"])
     save(dest/"parent.json",ref)
     save(dest/"history.json",history)
@@ -92,7 +95,7 @@ def trial(unit,version,parent,options,split=None):
     if split_info:
         for index,(surface,rig,edges) in enumerate(levels):
             folder=dest/f"refined_{index}"
-            folder.mkdir()
+            folder.mkdir(exist_ok=queue)
             write_split(original,folder/"walk.glb",scale,surface,rig,edges)
             validate_parent(folder,surface,rig,scale)
             original=folder/"walk.glb"
@@ -109,11 +112,12 @@ def trial(unit,version,parent,options,split=None):
          knots=len(shapes),samples=seq.period*16,guard=bounds,split=split_info,replay_px=error,
          mean_px=float(np.linalg.norm(shapes,axis=-1).mean())))
     assess(unit,seq,native(ROOT),angle,report["bind"],skin,prev,dest,tick,4,True)
-    inspect(version+"/"+name,unit,16)
+    if not queue:inspect(version+"/"+name,unit,16)
 
 
 def main():
     parser=argparse.ArgumentParser()
+    parser.add_argument("--queue",action="store_true",help=argparse.SUPPRESS)
     parser.add_argument("--version",required=True)
     parser.add_argument("--subdivide",type=float,metavar="LENGTH",help="Split stable edges at least this long in source pixels")
     parser.add_argument("--tolerance",type=float,default=.065,help="Maximum midpoint drift in source pixels")
@@ -135,7 +139,7 @@ def main():
     else:os.environ["CUDA_VISIBLE_DEVICES"]=device
     torch.set_num_threads(1)
     units=discover(ASSETS)
-    options={k:v for k,v in vars(args).items() if k not in ("version","cases","subdivide","tolerance","second")}
+    options={k:v for k,v in vars(args).items() if k not in ("version","cases","subdivide","tolerance","second","queue")}
     split=[] if args.subdivide is None else [dict(length=args.subdivide,tolerance=args.tolerance)]
     if args.second:
         if not split or args.tolerance+args.second[1]>.10:
@@ -143,7 +147,7 @@ def main():
         split.append(dict(length=args.second[0],tolerance=args.second[1]))
     for case in args.cases:
         parent,key=case.split("/")
-        trial(units[key],args.version,parent,options,split)
+        trial(units[key],args.version,parent,options,split,args.queue)
         torch.cuda.empty_cache()
 
 

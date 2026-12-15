@@ -105,7 +105,7 @@ def source_cases(version,cases,roster):
 
 def adaptive_flags(folder,name):
     """Use only the plain surface/limb solver. Dedicated components have their own constraints."""
-    if any((folder/f).is_file() for f in ("basket.json","feature.json","axle.json","wheels.json","oars.json","correction.npz","corrective.json")):
+    if any((folder/f).is_file() for f in ("basket.json","feature.json","axle.json","wheels.json","oars.json","drums.json","correction.npz","corrective.json")):
         raise ValueError(f"Use the component solver for {name}")
     bones=json.loads((folder/"geometry.json").read_bytes())["bones"]
     flags=["--debris","--mend","--settle"]
@@ -120,9 +120,38 @@ def require_plain_surface(folder):
         raise ValueError(f"{folder.name} needs a dedicated component solver")
 
 
-def worker_command(src,version,name,steps,parent=None,folds=False,adaptive=False,dense=False,crease=False):
+def precise_flags(folder):
+    """Select the bounded single-pass profile only for verified plain 30/45-phase rigs."""
+    from refine_dense import rest_count,result
+    require_plain_surface(folder)
+    if (folder/"basket.json").is_file():raise ValueError("Requires a rigid carried-object constraint")
+    rec=json.loads((folder/"report.json").read_bytes())
+    geo=json.loads((folder/"geometry.json").read_bytes())
+    count=rec["registration"]["period"]
+    digest=rec["hashes"]["walk.glb"]
+    root=folder.parent.parent
+    rest=rest_count(root,rec["topology"],digest)
+    audit=result(root,digest,geo["crossing_pairs"],rest)
+    if rest or not audit or audit["substeps"]!=16 or audit["total"]:
+        raise ValueError(f"Requires a clean dense replay for {folder.name}")
+    if count not in (30,45) or len(geo["crossing_pairs"])!=4*count:
+        raise ValueError("Unexpected cycle for this precision profile")
+    import numpy as np
+    # A single edge bisection adds at most one vertex for each undirected edge.
+    with np.load(folder/"surface.npz",allow_pickle=False) as surface:
+        budget=len(surface["v"])+3*len(surface["f"])//2
+    if budget>50000:raise ValueError("Use an individual edge budget for this mesh")
+    return ["--queue","--knots","24","--subdivide","0.80","--tolerance","0.073",
+            "--strict","--weight","0.022","--focus","0.13","--rate","0.0034","--maximum","0.67"]
+
+
+def worker_command(src,version,name,steps,parent=None,folds=False,adaptive=False,dense=False,crease=False,precise=False):
     base=[sys.executable,"-B"]
     if dense and (not parent or adaptive):raise ValueError("Dense mode needs a compatible continuation")
+    if precise:
+        if not dense or folds or crease or steps<=0:raise ValueError("Incompatible precision pass")
+        flags=precise_flags(ROOT/"experiments"/parent/name)
+        return base+[str(src/"refine_deform.py"),"--version",version,"--steps",str(steps)]+flags+[parent+"/"+name]
     if crease:
         if not dense or folds or steps<=0:raise ValueError("Invalid UV-preserving pass")
         require_plain_surface(ROOT/"experiments"/parent/name)
@@ -171,12 +200,12 @@ def refresh_gallery(folder):
     from refine_review import build
     current=json.loads((folder.parent/"review.json").read_bytes())
     versions,candidates=gallery_order(current,folder.name)
-    build(versions,candidates,batch=folder.name)
+    build(versions,candidates,batch=folder.name,baseline=current.get("baseline"))
 
 
-def run(folder,units,src,steps,parents=None,folds=False,gallery=False,adaptive=False,dense=False,crease=False):
+def run(folder,units,src,steps,parents=None,folds=False,gallery=False,adaptive=False,dense=False,crease=False,precise=False):
     parents=parents or {}
-    status=dict(pid=os.getpid(),queue=units,done=[],failed=[],current="",version=folder.name,steps=steps,parents=parents,folds=folds,gallery=gallery,adaptive=adaptive,dense=dense,crease=crease)
+    status=dict(pid=os.getpid(),queue=units,done=[],failed=[],current="",version=folder.name,steps=steps,parents=parents,folds=folds,gallery=gallery,adaptive=adaptive,dense=dense,crease=crease,precise=precise)
     def update(msg):
         status.update(status=msg,time=datetime.now().isoformat(timespec="seconds"))
         save(folder/"status.json",status)
@@ -225,7 +254,7 @@ def run(folder,units,src,steps,parents=None,folds=False,gallery=False,adaptive=F
             continue
         dest.mkdir(exist_ok=True,parents=True)
         update("В работе")
-        argv=worker_command(src,folder.name,name,steps,parents.get(name),folds,adaptive,dense,crease)
+        argv=worker_command(src,folder.name,name,steps,parents.get(name),folds,adaptive,dense,crease,precise)
         with (dest/"run.log").open("ab") as log:
             result=subprocess.run(argv,stdin=subprocess.DEVNULL,stdout=log,stderr=subprocess.STDOUT,
                                   creationflags=subprocess.BELOW_NORMAL_PRIORITY_CLASS)
@@ -247,11 +276,15 @@ def main():
     parser.add_argument("--gallery",action="store_true",help="Rebuild the existing local review with this queue as a candidate")
     parser.add_argument("--dense",action="store_true",help="Refit and audit a continuation at 16 samples per interval")
     parser.add_argument("--crease",action="store_true",help="Preserve the atlas coordinates and rig during a dense pass")
+    parser.add_argument("--precise",action="store_true",help="Refine edges and fit smooth skinned shape corrections on verified clean clips")
     parser.add_argument("--adaptive",action="store_true",help="Continue plain rigs with local topology repair and adaptive surface joints")
     parser.add_argument("--folds",action="store_true",help="Local correction of existing bindings in a continuation")
     parser.add_argument("--from-cases",nargs="+",default=[],metavar="VERSION/UNIT",
                         help="Continue from verified rigs in this order")
     args=parser.parse_args()
+    if args.precise:
+        if args.steps<=0 or args.folds or args.crease:parser.error("--precise needs positive steps without --folds or --crease")
+        args.dense=True
     if args.crease:
         if args.steps<=0 or args.folds:parser.error("--crease needs positive steps without --folds")
         args.dense=True
@@ -285,7 +318,7 @@ def main():
                     if ((args.from_cases and args.from_cases!=previous["cases"]) or
                         args.steps!=previous["steps"] or args.folds!=previous.get("folds",False) or
                         args.adaptive!=previous.get("adaptive",False) or args.dense!=previous.get("dense",False) or
-                        args.crease!=previous.get("crease",False)):
+                        args.crease!=previous.get("crease",False) or args.precise!=previous.get("precise",False)):
                         raise RuntimeError("The continuation plan changed. Use a new version.")
                 else:
                     if (folder/"source.json").exists():
@@ -297,17 +330,19 @@ def main():
                         if (src/"correction.npz").is_file():raise RuntimeError("Resume from the original rig in parent.json")
                         if args.adaptive:adaptive_flags(src,name)
                         if args.crease:require_plain_surface(src)
+                        if args.precise:precise_flags(src)
+                        if (src/"drums.json").is_file():raise RuntimeError("Use refine_drums.py for a rolling rig")
                         if (src/"oars.json").is_file():raise RuntimeError("Use refine_rowing.py for a rowing rig")
                         if args.steps and not args.dense and (src/"basket.json").is_file():
                             raise RuntimeError("Use zero steps and --folds to preserve the basket")
-                    save(plan,dict(cases=args.from_cases,steps=args.steps,folds=args.folds,adaptive=args.adaptive,dense=args.dense,crease=args.crease))
+                    save(plan,dict(cases=args.from_cases,steps=args.steps,folds=args.folds,adaptive=args.adaptive,dense=args.dense,crease=args.crease,precise=args.precise))
             src=freeze(folder)
         env=dict(os.environ,PYTHONIOENCODING="utf-8",TMP=str(ROOT),TEMP=str(ROOT),
                  OPENBLAS_NUM_THREADS="1",OMP_NUM_THREADS="1",MKL_NUM_THREADS="1")
         with (folder/"queue.log").open("ab") as log:
             proc=subprocess.Popen([sys.executable,"-B",str(src/"refine_suite.py"),"run",
                                    "--version",args.version,"--steps",str(args.steps)]+(["--folds"] if args.folds else [])+
-                                   (["--dense"] if args.dense else [])+(["--crease"] if args.crease else [])+(["--adaptive"] if args.adaptive else [])+(["--gallery"] if args.gallery else []),
+                                   (["--dense"] if args.dense else [])+(["--crease"] if args.crease else [])+(["--precise"] if args.precise else [])+(["--adaptive"] if args.adaptive else [])+(["--gallery"] if args.gallery else []),
                                   creationflags=subprocess.CREATE_NO_WINDOW,
                                   stdin=subprocess.DEVNULL,stdout=log,stderr=subprocess.STDOUT,env=env)
         print(proc.pid,folder/"index.html")
@@ -337,11 +372,11 @@ def main():
                 config=json.loads(plan.read_bytes())
                 if (config["steps"]!=args.steps or config.get("folds",False)!=args.folds or
                     config.get("adaptive",False)!=args.adaptive or config.get("dense",False)!=args.dense or
-                    config.get("crease",False)!=args.crease):
+                    config.get("crease",False)!=args.crease or config.get("precise",False)!=args.precise):
                     raise ValueError("Options differ from the saved plan")
                 parents=source_cases(folder.name,config["cases"],names)
                 ordered=list(parents)
-            run(folder,ordered,HERE,args.steps,parents,args.folds,args.gallery,args.adaptive,args.dense,args.crease)
+            run(folder,ordered,HERE,args.steps,parents,args.folds,args.gallery,args.adaptive,args.dense,args.crease,args.precise)
         finally:
             ctypes.windll.kernel32.SetThreadExecutionState(0x80000000)
 
