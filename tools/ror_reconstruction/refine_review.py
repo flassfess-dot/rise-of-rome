@@ -323,6 +323,17 @@ def valid_interval(candidate):
                 and (row["vertices"]>0)==(row["maximum_px"]>0.) and (row["vertices"] or row["turns"] or shell)
                 and bool(row["turns"] or shell)==(row["post_turn"]<row["before"])):
             return False
+        rigid=row.get("rigid_check")
+        if rigid is not None:
+            checked=rigid["check"]
+            observed=rigid["source"]
+            if ((data.get("attachment") or {}).get("kind")!="basket" or
+                    not row["turns"] or "gap" in row or shell or row["post_turn"] or
+                    not set(times)<=set(observed) or observed!=sorted(set(observed)) or
+                    checked!=sorted(set(checked)) or not {t*8 for t in observed}<=set(checked) or
+                    not all(isinstance(t,int) and 0<=t<8*n for t in checked) or
+                    rigid["blender"]!=[[t,0] for t in checked]):return False
+        elif data.get("attachment"):return False
         targets={(t*8+i)%(8*n) for t in times for i in range(-108,109)}
         if not len(targets)<=row["local_samples"]<=8*n:return False
         for before,after in row["turns"]:
@@ -824,7 +835,8 @@ def build(versions,candidates=(),batch=None,snapshot=None,baseline=None,motion=F
         film=manifest.with_suffix(".mp4")
         reel=json.loads(manifest.read_bytes())
         if not film.is_file() or sha(film)!=reel["sha256"]:continue
-        title={"team421":"Парная упряжка и рыбак · восемь направлений, спрайт и два экспорта",
+        title={"folds465":"Носильщики, собиратель и пехотинец · восемь направлений, спрайт и два экспорта",
+               "team421":"Парная упряжка и рыбак · восемь направлений, спрайт и два экспорта",
                "rims416":"Две колесницы и фаланга · восемь направлений, спрайт и два экспорта",
                "rim407":"Смещение обода · полный оборот с шести сторон",
                "sweep375":"Пять обновлённых моделей · восемь направлений, спрайт и два экспорта",
@@ -848,7 +860,7 @@ def build(versions,candidates=(),batch=None,snapshot=None,baseline=None,motion=F
                "surfaces":"Движение и складки · с предыдущей версией",
                "difficult":"Сложные ракурсы · проверка после правок",
                "wheels":"Колесницы · с предыдущей версией"}.get(manifest.stem[5:],manifest.stem[5:])
-        if manifest.stem in ("reel_sweep375","reel_rims416","reel_team421"):
+        if manifest.stem in ("reel_sweep375","reel_rims416","reel_team421","reel_folds465"):
             markers=[]
             seen=set()
             for item in reel["chapters"]:

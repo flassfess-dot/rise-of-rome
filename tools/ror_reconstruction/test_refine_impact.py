@@ -118,6 +118,21 @@ class ImpactTests(unittest.TestCase):
                     dict(times=[3840]),dict(count=1),dict(blender=[[12,0],[12,0]]),dict(blender=[])):
             with self.assertRaises(ValueError):validate(dict(record,**bad),digest,30)
 
+    def test_isolate_basket(self):
+        from refine_impact import split_rigid
+        m=SimpleNamespace(faces=np.arange(9).reshape(3,3),vertices=np.array([
+            [0.,0.,0.],[1.,0.,0.],[0.,1.,0.],[0.,0.,.002],[1.,0.,.002],[0.,1.,.002],
+            [0.,0.,0.],[1.,0.,0.],[0.,1.,0.]]))
+        sk=SimpleNamespace(ids=np.zeros((9,1),int),weights=np.ones((9,1)))
+        sh=np.zeros((2,9,3))
+        hits=np.array([[101,0,1],[101,0,2],[102,1,2]])
+        keep,times=split_rigid(m,sk,sh,hits,np.arange(6))
+        self.assertEqual(times,[101])
+        np.testing.assert_array_equal(keep,hits[1:])
+        sh[1,3,2]=.02
+        with self.assertRaises(ValueError):split_rigid(m,sk,sh,hits,np.arange(6))
+        with self.assertRaises(ValueError):split_rigid(m,sk,sh*0,hits,np.arange(9))
+
     def test_interval_gate(self):
         record=dict(samples=3840,before=1,post_turn=0,steps=128,local_steps=1024,local_samples=217,
                     times=[0],solve="run_a",hash="a"*64,output="b"*64,
@@ -127,6 +142,15 @@ class ImpactTests(unittest.TestCase):
             return valid_interval(dict(glb="b"*64,samples=120,topology=dict(vertices_after_weld=200),
                                        corrective=dict(interval=r)))
         self.assertTrue(test(record))
+        def attached(rec):
+            return valid_interval(dict(glb="b"*64,samples=120,topology=dict(vertices_after_weld=200),
+                                       corrective=dict(attachment=dict(kind="basket"),interval=rec)))
+        rigid=dict(source=[0,5],check=[0,4,40],blender=[[0,0],[4,0],[40,0]])
+        self.assertTrue(attached(dict(record,rigid_check=rigid)))
+        self.assertFalse(attached(record))
+        self.assertFalse(test(dict(record,rigid_check=rigid)))
+        for bad in (dict(check=[0]),dict(source=[5]),dict(blender=[[0,0],[4,1],[40,0]])):
+            self.assertFalse(attached(dict(record,rigid_check=dict(rigid,**bad))))
         for bad in (dict(steps=64),dict(local_samples=216),dict(after=1),dict(local_after=1),
                     dict(maximum_px=.7),dict(output="c"*64),dict(turns=[]),dict(turns=[[[],[]]]),
                     dict(times=[3840]),dict(times=[]),dict(post_turn=2)):

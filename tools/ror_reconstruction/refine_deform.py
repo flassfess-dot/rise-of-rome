@@ -76,7 +76,7 @@ def trial(unit,version,parent,options,split=None,queue=False,resurface=False,tur
     if diagonals and fold is None:raise ValueError("Requires a fold repair")
     if sum((turn,resurface,fold is not None,stride is not None,hoof,rider,attached))>1:raise ValueError("Choose only one patch method")
     resurface=resurface or rider or hoof or turn or fold is not None
-    if impact and (resurface or stride or attached or queue or retain):
+    if impact and (resurface or stride or queue or retain):
         raise ValueError("Requires a plain surface and an independent replay")
     if (resurface or stride or spokes) and queue:raise ValueError("Refit requires independent validation")
     report,seq,prev=source(src,unit,resurface or bool(stride),turn or rider or bool(stride),attached)
@@ -93,6 +93,8 @@ def trial(unit,version,parent,options,split=None,queue=False,resurface=False,tur
         from refine_attachment import setup
         plan=setup(seq,src,mesh,skin)
         locked=plan["locked"]
+        if impact and (plan["kind"]!="basket" or not edges or prune or gap or spokes):
+            raise ValueError("Expected local body edge swaps with a protected basket")
         if spokes:
             from refine_spokes import reshape
             if plan["kind"]!="axle":raise ValueError("Expected rigid wheels")
@@ -157,7 +159,8 @@ def trial(unit,version,parent,options,split=None,queue=False,resurface=False,tur
         from refine_impact import refit
         prior=output_folder(impact,name)
         initial,history,best,digest=resume(seq,src,prior,mesh,skin,options,split_info,contacts=True)
-        mesh,skin,initial,shapes,interval,times=refit(mesh,skin,initial,options["maximum"],edges,tick,seq if prune else None,gap=gap,radius=radius)
+        mesh,skin,initial,shapes,interval,times=refit(mesh,skin,initial,options["maximum"],edges,tick,seq if prune else None,gap=gap,radius=radius,
+                                                          rigid=plan["rigid"] if attached else None)
         if prune:
             from refine_subdivide import write_split
             levels.append((mesh,skin,None))
@@ -176,7 +179,7 @@ def trial(unit,version,parent,options,split=None,queue=False,resurface=False,tur
                                locked=locked if rider or attached else None)
     if impact:
         from refine_impact import check
-        check(mesh,skin,shapes,initial,interval,times,tick)
+        check(mesh,skin,shapes,initial,interval,times,tick,rigid=plan['rigid'] if attached else None)
     if (rider or attached) and np.any(shapes[:,locked]):raise ValueError("Rigid component cannot deform")
     if anchors is not None:
         from refine_contours import gpu
@@ -258,6 +261,9 @@ def trial(unit,version,parent,options,split=None,queue=False,resurface=False,tur
     extra={}
     if impact:
         interval["output"]=sha(dest/"walk.glb")
+        if attached:
+            from refine_impact import confirm_rigid
+            confirm_rigid(dest,unit.ms,interval)
         if prune:
             from refine_impact import masks
             interval["shell"]["identical_masks"]=masks(seq,prior,dest)

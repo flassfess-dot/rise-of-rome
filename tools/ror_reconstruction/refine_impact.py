@@ -198,13 +198,36 @@ def masks(seq,prior,dest):
     return count
 
 
-def refit(mesh,skin,shape,maximum,edges,tick,prune=None,gap=None,radius=16):
+def split_rigid(mesh,skin,shape,hits,rigid):
+    """Classify only internal pairs of an exact rigid body. Keep every time for replay."""
+    if rigid is None or not len(hits):return hits,[]
+    if (len(rigid)<4 or len(np.unique(skin.ids[rigid,0]))!=1 or
+            not np.all(skin.weights[rigid,0]==1.) or np.any(skin.weights[rigid,1:]!=0.) or
+            np.any(shape[:,rigid]!=0.)):
+        raise ValueError("Expected rigid basket weights and zero corrections")
+    pair=mesh.faces[hits[:,1:]]
+    internal=np.isin(pair,rigid).all((1,2))
+    if not internal.any():return hits,[]
+    v=torch.as_tensor(np.asarray(mesh.vertices),dtype=torch.float64)
+    g=penetration(v[None],torch.as_tensor(pair[internal],dtype=torch.long))[0]
+    if not torch.all(torch.isfinite(g)&(g>1.e-8)):
+        raise ValueError("No separation within rigid component")
+    return hits[~internal],np.unique(hits[internal,0]).tolist()
+
+
+def refit(mesh,skin,shape,maximum,edges,tick,prune=None,gap=None,radius=16,rigid=None):
     from refine_relax import retriangulate
     k=Kernels()
     linear=sample_field(skin,128)
     seed=sweep(k,mesh,skin,shape,128,linear)
     if not len(seed) or len(seed)>512:raise ValueError("Expected short contact intervals")
     times=windows(seed,len(skin.world))
+    initial=seed
+    if rigid is not None:
+        if not edges or gap or prune:raise ValueError("Only edge swaps outside the basket")
+        if np.any(np.isin(mesh.faces[np.asarray(edges)],rigid)):raise ValueError("Modified basket connectivity")
+        seed,_=split_rigid(mesh,skin,shape,seed,rigid)
+        if not len(seed):raise ValueError("No body contact")
     if len(times)>3500:raise ValueError("Too many contact intervals")
     swaps=[]
     shell=None
@@ -218,6 +241,9 @@ def refit(mesh,skin,shape,maximum,edges,tick,prune=None,gap=None,radius=16):
     if edges:
         mesh,swaps=retriangulate(mesh,edges)
         remaining=sweep(k,mesh,skin,shape,128,linear)
+        if rigid is not None:
+            remaining,_=split_rigid(mesh,skin,shape,remaining,rigid)
+            if len(remaining):raise ValueError("Additional body contact after swaps")
         if len(remaining)>=len(seed):raise ValueError("No improvement after turning edges")
         times=np.union1d(times,windows(remaining,len(skin.world)))
     tick(("contact windows",len(seed),len(remaining),len(times)))
@@ -236,16 +262,33 @@ def refit(mesh,skin,shape,maximum,edges,tick,prune=None,gap=None,radius=16):
               times=np.unique(seed[:,0]).tolist())
     if gap is not None:info.update(gap=gap,radius=radius)
     if shell:info["shell"]=shell
+    if rigid is not None:info["rigid_check"]=dict(source=np.unique(initial[:,0]).tolist(),check=[])
     return mesh,skin,shape,out,info,times
 
 
-def check(mesh,skin,shape,original,info,times,tick):
+def check(mesh,skin,shape,original,info,times,tick,rigid=None):
     k=Kernels()
     for steps,portion in [(128,None),(1024,times)]:
         row=sweep(k,mesh,skin,shape,steps,times=portion)
+        if rigid is not None:
+            row,fixed=split_rigid(mesh,skin,shape,row,rigid)
+            info["rigid_check"]["check"].extend([int(t)*int(1024//steps) for t in fixed])
         tick(("post-guard scan",steps,len(row),row[:6].tolist()))
         if len(row):raise ValueError("Contact between regular samples")
     delta=np.linalg.norm(shape-original,axis=2)
     info.update(after=0,local_after=0,maximum_px=float(delta.max()),
                 vertices=int(np.count_nonzero(delta.max(0))))
     if info["maximum_px"]>.5:raise ValueError("Large change in corrective controls")
+
+
+
+def confirm_rigid(dest,ms,interval):
+    from refine_motion import inspect
+    data=interval["rigid_check"]
+    times=sorted(set(data["check"])|{int(t)*8 for t in data["source"]})
+    data["check"]=times
+    # inspect() advances in units of ms/128. Here the finer grid uses 1024 ticks per phase.
+    replay=inspect(dest,ms/8.,times)
+    if [t for t,n in replay]!=times or any(n for t,n in replay):
+        raise ValueError("Contact confirmed on the exported rig")
+    data["blender"]=replay
