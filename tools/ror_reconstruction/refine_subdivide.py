@@ -154,7 +154,7 @@ def split_uv(out,pairs,weld,faces,uv):
     return full,f,np.vstack([uv,uv[ends].mean(1)])
 
 
-def write_split(src,dest,scale,out,rig,pairs):
+def write_split(src,dest,scale,out,rig,pairs,swaps=None):
     from scipy.spatial import cKDTree
     from rig_gltf import TO_GLTF,TYPES,accessor,read_glb,save_glb
     tree,raw=read_glb(src)
@@ -176,6 +176,9 @@ def write_split(src,dest,scale,out,rig,pairs):
         full=weld[keep]
         f=(keep.cumsum()-1)[faces[keep[faces[:,0]]]]
         uv=original_uv[keep]
+        if swaps:
+            from refine_relax import turn_uv
+            f=turn_uv(f,uv,full,swaps)
         if len(f)!=len(out.faces):raise ValueError("Missing surface")
     else:
         if dist.max()>.0004 or len(np.unique(weld))!=n:raise ValueError("Vertex mismatch")

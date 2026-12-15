@@ -133,6 +133,70 @@ class Anchors:
         tick(("patch margin",it,-best[0]))
         return best[1].cpu().numpy()
 
+
+    def spread(self,mesh,skin,values,maximum,tick):
+        """Correct near-pixel gaps over a smooth patch, including adjacent spline knots."""
+        from refine_correct import schedule,poses
+        field=affine(skin,4)[::4].contiguous()
+        v=gpu(mesh.vertices)
+        base=(field[...,:3]@v[None,:,:,None])[...,0]+field[...,3]
+        weights=gpu(schedule(len(base),len(values)))
+        shapes=gpu(values).clone()
+        best=None
+        for it in range(32):
+            with torch.enable_grad():
+                xyz=poses(field,base,weights,shapes).detach().requires_grad_()
+                distances=self.distance(xyz)
+                score=float(distances.max().detach())
+                if best is None or score<best[0]:best=score,shapes.clone()
+                if score<-.014:break
+                d=int(distances.detach().argmax())
+                phase=int(self.t[d])
+                grad=torch.autograd.grad(distances[d],xyz)[0][phase]
+            center=(v*grad.norm(dim=1,keepdim=True)).sum(0)/grad.norm(dim=1).sum().clamp_min(.0001)
+            total=(field[phase,:,:,:3].transpose(-1,-2)@grad[...,None])[...,0].sum(0)
+            motion=-total/total.norm().clamp_min(.001)
+            shift=min(.24,score+.037)
+            radius=4.4
+            spatial=torch.exp(-.5*((v-center)/radius).square().sum(1))
+            index=torch.arange(len(values),device=v.device)
+            gap=(index-phase*len(values)/len(base)+len(values)*.5)%len(values)-len(values)*.5
+            temporal=torch.exp(-.5*(gap/1.49).square())
+            shapes+=shift*temporal[:,None,None]*spatial[None,:,None]*motion
+            shapes/=torch.clamp(shapes.norm(dim=2,keepdim=True)/maximum,min=1.)
+        tick(("patch spread",it,-best[0]))
+        return best[1].cpu().numpy()
+
+
+    def merge(self,mesh,skin,shapes,points,maximum,tick):
+        """Blend an admissible broad correction where the strain check clipped a pin."""
+        from refine_guard_correct import guard
+        fallback=self.spread(mesh,skin,np.zeros_like(shapes),maximum,tick)
+        clean,xyz,checks=guard(mesh,skin,fallback,tick,gradual=True)
+        if float(self.distance(gpu(xyz)).max())>=0.:raise ValueError("Unreachable support")
+        v=gpu(mesh.vertices)
+        n=len(shapes)
+        times=torch.arange(n,device=v.device)
+        missing=self.distance(gpu(points))>=-.002
+        for radius in (2.,4.,8.,12.):
+            spatial=torch.zeros((n,len(v)),device=v.device)
+            for i in torch.where(missing)[0]:
+                center=v[self.faces[i,0]].mean(0)
+                dist=(v-center).norm(dim=1)
+                r=(1.-(dist-radius)/(radius+5.)).clamp(0,1)
+                gap=(times-self.t[i]*n/len(points)+n*.5)%n-n*.5
+                t=(1.-(gap.abs()-2.)/4.5).clamp(0,1)
+                def ease(x):return x.square()*(3.-2.*x)
+                spatial=torch.maximum(spatial,ease(t)[:,None]*ease(r))
+            gain=spatial.cpu().numpy()[:,:,None]
+            trial=shapes*(1.-gain)+clean*gain
+            result=guard(mesh,skin,trial,tick,gradual=True)
+            signed=self.distance(gpu(result[1]))
+            tick(("protected neighbourhood",radius,float(signed.max()),int((spatial>.5).sum())))
+            if float(signed.max())<0.:return result
+            missing|=signed>=-.002
+        raise ValueError("Cannot blend the protected surface safely")
+
     def loss(self,xyz):
         distance=self.distance(xyz)
         deficit=(distance+.035).relu()

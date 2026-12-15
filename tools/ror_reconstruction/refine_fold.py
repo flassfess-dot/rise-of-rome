@@ -60,7 +60,7 @@ def replay(v,skin):
     return ((field[...,:3]@v[None,:,:,None])[...,0]+field[...,3]).contiguous()
 
 
-def ease(seq,angle,mesh,skin,tick,params):
+def ease(seq,angle,mesh,skin,tick,params,diagonals=None):
     k=Kernels()
     parts=pieces(mesh)
     if len(parts)!=2 or len(parts[1])>8:raise ValueError("Requires one tiny detached shell")
@@ -86,7 +86,15 @@ def ease(seq,angle,mesh,skin,tick,params):
     faces=gpu(base.faces,torch.int32)
     crossings=detect(k,old,faces)
     rig,track=curve(rig,params,np.unique(crossings[:,0].cpu().numpy()))
-    fixed,history=repair(base,rig,tick,iterations=96,include_rest=True,substeps=16)
+    if diagonals:
+        from refine_relax import retriangulate,balance
+        base,swaps=retriangulate(base,diagonals)
+        faces=gpu(base.faces,torch.int32)
+        rig,weights=balance(k,base,rig,track["joint"],old,replay(gpu(base.vertices),rig),tick)
+        track.update(swaps=swaps,balance=weights)
+        fixed,history=base,[]
+    else:
+        fixed,history=repair(base,rig,tick,iterations=96,include_rest=True,substeps=16)
     new=replay(gpu(fixed.vertices),rig)
     if len(detect(k,torch.cat([new,gpu(fixed.vertices)[None]]),faces)):
         raise ValueError("Remaining contact")

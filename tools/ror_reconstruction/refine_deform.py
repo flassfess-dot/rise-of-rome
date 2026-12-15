@@ -52,7 +52,7 @@ def source(src,unit,resurface=False,turn=False):
     return rec,seq,prev
 
 
-def trial(unit,version,parent,options,split=None,queue=False,resurface=False,turn=False,fold=None):
+def trial(unit,version,parent,options,split=None,queue=False,resurface=False,turn=False,fold=None,diagonals=None):
     start=time.monotonic()
     name=unit.name
     def tick(v):print(name,round(time.monotonic()-start,1),v,flush=True)
@@ -62,6 +62,7 @@ def trial(unit,version,parent,options,split=None,queue=False,resurface=False,tur
     if queue and (dest/"parent.json").exists():
         plan=json.loads((dest/"parent.json").read_bytes())
         if plan["version"]!=parent or plan["hash"]!=sha(src/"walk.glb"):raise ValueError("Different source on resume")
+    if diagonals and fold is None:raise ValueError("Requires a fold repair")
     if sum((turn,resurface,fold is not None))>1:raise ValueError("Choose only one patch method")
     resurface=resurface or turn or fold is not None
     if resurface and queue:raise ValueError("Refit requires independent validation")
@@ -80,7 +81,7 @@ def trial(unit,version,parent,options,split=None,queue=False,resurface=False,tur
         from refine_subdivide import write_split
         if fold is not None:
             from refine_fold import ease
-            before,mesh,skin,detail=ease(seq,angle,mesh,skin,tick,fold)
+            before,mesh,skin,detail=ease(seq,angle,mesh,skin,tick,fold,diagonals)
             turned=mesh,skin
         elif turn:
             from refine_turn import orient
@@ -107,11 +108,15 @@ def trial(unit,version,parent,options,split=None,queue=False,resurface=False,tur
     tick(("corrective",parent,options))
     shapes,history,best=solve(seq,angle,mesh,skin,tick,anchors=anchors,locked=locked,**options)
     if anchors is not None and not turn:
-        shapes=anchors.refine(mesh,skin,shapes,options["maximum"],tick)
+        refine_patch=anchors.spread if diagonals else anchors.refine
+        shapes=refine_patch(mesh,skin,shapes,options["maximum"],tick)
     shapes,points,bounds=guard(mesh,skin,shapes,tick,gradual=bool(split_info or resurface))
     if anchors is not None:
         from refine_contours import gpu
         distances=anchors.distance(gpu(points))
+        if diagonals and distances.max()>=0.:
+            shapes,points,bounds=anchors.merge(mesh,skin,shapes,points,options["maximum"],tick)
+            distances=anchors.distance(gpu(points))
         tick(('coverage',int((distances>=0.).sum()),float(distances.max())))
         if distances.max()>=0.:raise ValueError('Missing reference pixels')
     if turn:
@@ -134,7 +139,7 @@ def trial(unit,version,parent,options,split=None,queue=False,resurface=False,tur
         folder=dest/"oriented"
         folder.mkdir()
         if fold is not None:
-            write_split(original,folder/"trim.glb",scale,before,turned[1],None)
+            write_split(original,folder/"trim.glb",scale,before,turned[1],None,swaps=detail["track"].get("swaps"))
             original=folder/"trim.glb"
         write_rest(original,folder/"bind.glb",scale,before,turned[0])
         save_track(folder/"bind.glb",folder/"walk.glb",scale,turned[1],detail["track"])
@@ -182,6 +187,7 @@ def trial(unit,version,parent,options,split=None,queue=False,resurface=False,tur
 
 def main():
     parser=argparse.ArgumentParser()
+    parser.add_argument("--diagonal",type=int,action="append",nargs=2,metavar=("I","J"),help="Flip a local pair of UV-continuous faces and rebalance skin weights")
     parser.add_argument("--fold",type=float,nargs=4,metavar=("JOINT","X","Y","Z"),help="Ease an isolated local surface control over a fold")
     parser.add_argument("--turn",action="store_true",help="Reorient a small component without removing or deforming it")
     parser.add_argument("--resurface",action="store_true",help="Refit a small intersecting shell on the surrounding surface")
@@ -207,7 +213,7 @@ def main():
     else:os.environ["CUDA_VISIBLE_DEVICES"]=device
     torch.set_num_threads(1)
     units=discover(ASSETS)
-    options={k:v for k,v in vars(args).items() if k not in ("version","cases","subdivide","tolerance","second","queue","resurface","turn","fold")}
+    options={k:v for k,v in vars(args).items() if k not in ("version","cases","subdivide","tolerance","second","queue","resurface","turn","fold","diagonal")}
     split=[] if args.subdivide is None else [dict(length=args.subdivide,tolerance=args.tolerance)]
     if args.second:
         if not split or args.tolerance+args.second[1]>.10:
@@ -215,7 +221,7 @@ def main():
         split.append(dict(length=args.second[0],tolerance=args.second[1]))
     for case in args.cases:
         parent,key=case.split("/")
-        trial(units[key],args.version,parent,options,split,args.queue,args.resurface,args.turn,args.fold)
+        trial(units[key],args.version,parent,options,split,args.queue,args.resurface,args.turn,args.fold,args.diagonal)
         torch.cuda.empty_cache()
 
 
