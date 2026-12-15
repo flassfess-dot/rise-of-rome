@@ -80,12 +80,41 @@ def valid_surface_patch(candidate):
         return False
 
 
+def valid_stride(candidate):
+    """Check locked ankle, consistent joint lengths and the separated moving patches."""
+    data=candidate.get("corrective") or {}
+    if "stride" not in data:return True
+    try:
+        s=data["stride"]
+        arm=s["arm"]
+        def improves(row):
+            a,b=row["before"],row["after"]
+            return (0<a["compression"]<=b["compression"]<=b["stretch"]<=a["stretch"]
+                    and 0<=b["strain"]<=a["strain"] and b["reversals"]==0)
+        return ("surface_patch" not in data and s["source"]==data["parent"]["hash"]
+                and s["output"]==candidate["glb"] and s["side"] in ("L","R")
+                and len(set(s["leg"]))==3 and s["joint"] not in s["leg"]
+                and all(0<j<candidate["bones"] for j in [*s["leg"],s["joint"]])
+                and .4<=s["sigma"]<=2. and s["foot_error"]==0 and 0<=s["length_error"]<.0001
+                and 0<=s["after_deg"]<90. and 150.<s["before_deg"]<=180.
+                and s["hidden"]==4 and 0<s["diameter_px"]<=2. and s["visible"]==s["background"]==0
+                and s["views"]==candidate["keys"] and s["samples"]==candidate["samples"]*4
+                and 0<s["hidden_contacts"]<s["contacts"] and s["before"]["reversals"]>0
+                and improves(s) and 0<s["adjustment"]<=.22 and 0<s["affected"]<=.2*s["body_vertices"]
+                and 0<arm["affected"]<.05*s["body_vertices"] and improves(arm)
+                and arm["area_min"]>=.43 and 0<=arm["rest_px"]<=.22001
+                and 0<=arm["max_weight_change"]<=.16 and len(arm["offset"])==3
+                and 0<sum(x*x for x in arm["offset"])<=25.)
+    except (TypeError,KeyError,ValueError,IndexError):
+        return False
+
+
 def valid_correction(candidate):
     """Both replays must independently reproduce the same bounded cyclic controls."""
     data=candidate.get("corrective") or {}
     dense=candidate.get("dense") or {}
     count=candidate["samples"]
-    if not valid_surface_patch(candidate):return False
+    if not valid_surface_patch(candidate) or not valid_stride(candidate):return False
     try:
         last=data["guard"][-1]
         k=data["knots"]
@@ -177,6 +206,9 @@ def regressions(accepted,candidate):
     patch=(candidate.get("corrective") or {}).get("surface_patch")
     if patch and (not isinstance(patch,dict) or patch.get("source")!=accepted.get("glb")):
         flags.append("другая исходная поверхность")
+    stride=(candidate.get("corrective") or {}).get("stride")
+    if stride and (not isinstance(stride,dict) or stride.get("source")!=accepted.get("glb")):
+        flags.append("другая исходная походка")
     if accepted.get("oars") or candidate.get("oars"):
         audit=candidate.get("dense") or {}
         row=audit.get("rowing")

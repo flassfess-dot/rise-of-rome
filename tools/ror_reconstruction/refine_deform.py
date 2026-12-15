@@ -52,7 +52,7 @@ def source(src,unit,resurface=False,turn=False):
     return rec,seq,prev
 
 
-def trial(unit,version,parent,options,split=None,queue=False,resurface=False,turn=False,fold=None,diagonals=None):
+def trial(unit,version,parent,options,split=None,queue=False,resurface=False,turn=False,fold=None,diagonals=None,stride=None):
     start=time.monotonic()
     name=unit.name
     def tick(v):print(name,round(time.monotonic()-start,1),v,flush=True)
@@ -63,10 +63,10 @@ def trial(unit,version,parent,options,split=None,queue=False,resurface=False,tur
         plan=json.loads((dest/"parent.json").read_bytes())
         if plan["version"]!=parent or plan["hash"]!=sha(src/"walk.glb"):raise ValueError("Different source on resume")
     if diagonals and fold is None:raise ValueError("Requires a fold repair")
-    if sum((turn,resurface,fold is not None))>1:raise ValueError("Choose only one patch method")
+    if sum((turn,resurface,fold is not None,stride is not None))>1:raise ValueError("Choose only one patch method")
     resurface=resurface or turn or fold is not None
-    if resurface and queue:raise ValueError("Refit requires independent validation")
-    report,seq,prev=source(src,unit,resurface,turn)
+    if (resurface or stride) and queue:raise ValueError("Refit requires independent validation")
+    report,seq,prev=source(src,unit,resurface or bool(stride),turn or bool(stride))
     scale=seq.orbit.meters_per_pixel
     angle=report["angle"]
     mesh=load_surface(src,scale)
@@ -94,11 +94,17 @@ def trial(unit,version,parent,options,split=None,queue=False,resurface=False,tur
             levels.append((mesh,skin,None))
         if detail["pins"]:anchors=Anchors(seq,angle,detail["pins"])
         torch.cuda.empty_cache()
+    if stride:
+        from refine_stride import refit,save_pose
+        from refine_subdivide import write_split
+        before,mesh,skin,track=refit(seq,angle,mesh,skin,tick,stride)
+        turned=mesh,skin
+        torch.cuda.empty_cache()
     if split:
         from refine_subdivide import subdivide,write_split
         stages=[]
         for settings in split:
-            mesh,skin,edges,report_split=subdivide(mesh,skin,tick,locked=locked,**settings)
+            mesh,skin,edges,report_split=subdivide(mesh,skin,tick,locked=locked,rest_scale=scale,**settings)
             levels.append((mesh,skin,edges))
             stages.append(report_split)
             torch.cuda.empty_cache()
@@ -110,7 +116,7 @@ def trial(unit,version,parent,options,split=None,queue=False,resurface=False,tur
     if anchors is not None and not turn:
         refine_patch=anchors.spread if diagonals else anchors.refine
         shapes=refine_patch(mesh,skin,shapes,options["maximum"],tick)
-    shapes,points,bounds=guard(mesh,skin,shapes,tick,gradual=bool(split_info or resurface))
+    shapes,points,bounds=guard(mesh,skin,shapes,tick,gradual=bool(split_info or resurface or stride))
     if anchors is not None:
         from refine_contours import gpu
         distances=anchors.distance(gpu(points))
@@ -133,16 +139,18 @@ def trial(unit,version,parent,options,split=None,queue=False,resurface=False,tur
     np.savez(dest/"correction.npz",points=points,base=mesh.vertices,scale=scale,weights=weights,shape=shapes)
     base=dest/"unpainted.glb"
     original=src/"walk.glb"
-    if turn or fold is not None:
+    if turn or fold is not None or stride:
         from refine_crease import write_rest
         from refine_rebind import save_track
         folder=dest/"oriented"
         folder.mkdir()
-        if fold is not None:
-            write_split(original,folder/"trim.glb",scale,before,turned[1],None,swaps=detail["track"].get("swaps"))
+        if fold is not None or stride:
+            swaps=detail["track"].get("swaps") if fold else None
+            write_split(original,folder/"trim.glb",scale,before,turned[1],None,swaps=swaps)
             original=folder/"trim.glb"
         write_rest(original,folder/"bind.glb",scale,before,turned[0])
-        save_track(folder/"bind.glb",folder/"walk.glb",scale,turned[1],detail["track"])
+        if stride:save_pose(folder/"bind.glb",folder/"walk.glb",scale,turned[1],track)
+        else:save_track(folder/"bind.glb",folder/"walk.glb",scale,turned[1],detail["track"])
         validate_parent(folder,*turned,scale)
         original=folder/"walk.glb"
     if levels:
@@ -156,7 +164,7 @@ def trial(unit,version,parent,options,split=None,queue=False,resurface=False,tur
     tick("Retaining UVs and refining the shared texture")
     rays,raw=samples(seq,angle,base,rows=seq.period,cap=12_000_000,
                      patches=detail["positions"] if resurface else None)
-    if resurface:
+    if resurface or stride:
         tex=refine(raw,rays,passes=90,diffusion=.045,anchor=.003,robust_floor=1.6)
     else:
         tex=refine(raw,rays,passes=18,diffusion=.08,anchor=.08)
@@ -166,6 +174,9 @@ def trial(unit,version,parent,options,split=None,queue=False,resurface=False,tur
     error=replay_error(dest/"walk.glb",mesh,scale,points)
     if not error<=.008:raise ValueError(f"Incorrect replay at keys: {error}")
     extra={}
+    if stride:
+        extra["stride"]=dict(track,source=ref["hash"],output=sha(dest/"walk.glb"))
+        extra["texture"]=dict(passes=90,diffusion=.045,anchor=.003,robust_floor=1.6)
     if resurface:
         audit=footprint(native(ROOT),seq,angle,src/"walk.glb",dest/"walk.glb",detail)
         if fold is not None:
@@ -187,6 +198,7 @@ def trial(unit,version,parent,options,split=None,queue=False,resurface=False,tur
 
 def main():
     parser=argparse.ArgumentParser()
+    parser.add_argument("--stride",nargs=6,metavar=("SIDE","JOINT","X","Y","Z","SIGMA"),help="Separate an overlapping elbow and smooth a discontinuous knee")
     parser.add_argument("--diagonal",type=int,action="append",nargs=2,metavar=("I","J"),help="Flip a local pair of UV-continuous faces and rebalance skin weights")
     parser.add_argument("--fold",type=float,nargs=4,metavar=("JOINT","X","Y","Z"),help="Ease an isolated local surface control over a fold")
     parser.add_argument("--turn",action="store_true",help="Reorient a small component without removing or deforming it")
@@ -213,7 +225,7 @@ def main():
     else:os.environ["CUDA_VISIBLE_DEVICES"]=device
     torch.set_num_threads(1)
     units=discover(ASSETS)
-    options={k:v for k,v in vars(args).items() if k not in ("version","cases","subdivide","tolerance","second","queue","resurface","turn","fold","diagonal")}
+    options={k:v for k,v in vars(args).items() if k not in ("version","cases","subdivide","tolerance","second","queue","resurface","turn","fold","diagonal","stride")}
     split=[] if args.subdivide is None else [dict(length=args.subdivide,tolerance=args.tolerance)]
     if args.second:
         if not split or args.tolerance+args.second[1]>.10:
@@ -221,7 +233,7 @@ def main():
         split.append(dict(length=args.second[0],tolerance=args.second[1]))
     for case in args.cases:
         parent,key=case.split("/")
-        trial(units[key],args.version,parent,options,split,args.queue,args.resurface,args.turn,args.fold,args.diagonal)
+        trial(units[key],args.version,parent,options,split,args.queue,args.resurface,args.turn,args.fold,args.diagonal,args.stride)
         torch.cuda.empty_cache()
 
 

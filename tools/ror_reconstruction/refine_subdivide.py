@@ -100,7 +100,7 @@ def midpoint_weights(mesh,skin,pairs):
 
 
 @torch.no_grad()
-def subdivide(mesh,skin,tick,length=1.28,tolerance=.07,locked=None):
+def subdivide(mesh,skin,tick,length=1.28,tolerance=.07,locked=None,rest_scale=None):
     if not length>0 or not 0<tolerance<=.1:raise ValueError("Invalid distance limit")
     pairs=np.sort(np.asarray(mesh.edges_unique)[mesh.edges_unique_length>=length],axis=1)
     if locked is not None:pairs=pairs[~np.isin(pairs,locked).any(1)]
@@ -122,6 +122,14 @@ def subdivide(mesh,skin,tick,length=1.28,tolerance=.07,locked=None):
             hits=detect(k,xyz[start:start+96].contiguous(),f)
             if len(hits):
                 bad[f[hits[:,1:]].long().flatten()]=True
+        if rest_scale is not None:
+            # Write_split rounds to float32 *after* scaling to metres. The same
+            # coplanar edge can lie on different sides after that conversion.
+            if not np.isfinite(rest_scale) or rest_scale<=0:raise ValueError("Invalid bind scale")
+            rest=detect(k,gpu(out.vertices*rest_scale)[None],f)
+            if len(rest):
+                bad[f[rest[:,1:]].long().flatten()]=True
+                tick(("bind contacts",attempt,len(rest)))
         a,b=gpu(pairs[keep],torch.long).T
         gap=(xyz[:,n:]-(xyz[:,a]+xyz[:,b])*.5).norm(dim=2).amax(0)
         bad[n:]|=gap>tolerance
