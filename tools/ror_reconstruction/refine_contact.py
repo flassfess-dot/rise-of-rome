@@ -4,18 +4,40 @@ import torch
 from refine_contours import gpu,Kernels
 
 
+def contact_batches(t,nf,limit=768*1024**2):
+    """Bound temporary CUDA memory for dense mesh-time products."""
+    if min(t,nf,limit)<1:raise ValueError("Invalid contact grid")
+    bins=1<<(nf*2-1).bit_length()
+    chunk=max(1,limit//(4*(11*nf+bins)))
+    return (slice(i,min(i+chunk,t)) for i in range(0,t,chunk))
+
+
 @torch.no_grad()
 def detect(k,xyz,faces,capacity=350000):
+    if not xyz.is_contiguous() or xyz.dtype!=torch.float32 or faces.dtype!=torch.int32:
+        raise ValueError("Invalid vertex or index layout")
+    rows=[]
+    free=capacity
+    for part in contact_batches(len(xyz),len(faces)):
+        local=detect_block(k,xyz[part],faces,free)
+        if not len(local):continue
+        local[:,0]+=part.start
+        rows.append(local)
+        free-=len(local)
+    if not rows:return torch.empty((0,3),dtype=torch.long,device=xyz.device)
+    return rows[0] if len(rows)==1 else torch.cat(rows)
+
+
+@torch.no_grad()
+def detect_block(k,xyz,faces,capacity):
     t,n,_=xyz.shape
     nf=len(faces)
     bins=1<<(nf*2-1).bit_length()
-    if not xyz.is_contiguous() or xyz.dtype!=torch.float32 or faces.dtype!=torch.int32:
-        raise ValueError("Invalid vertex or index layout")
     head=torch.full((t,bins),-1,dtype=torch.int32,device="cuda")
     nxt=torch.empty((t,nf),dtype=torch.int32,device="cuda")
     box=torch.empty((t,nf,10),device="cuda")
     count=torch.zeros(1,dtype=torch.int32,device="cuda")
-    rows=torch.empty((capacity,3),dtype=torch.int32,device="cuda")
+    rows=torch.empty((max(1,capacity),3),dtype=torch.int32,device="cuda")
     k.call("index_faces",nf,1,t,xyz,faces,head,nxt,box,n,nf,bins)
     k.call("crossings",nf,1,t,xyz,faces,head,nxt,box,rows,count,n,nf,bins,capacity)
     size=count.item()
