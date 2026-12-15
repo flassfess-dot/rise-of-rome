@@ -118,7 +118,7 @@ class Silhouettes:
             distance_images(self.k,images,self.sdf[p])
 
     @torch.no_grad()
-    def forces(self,xyz,limit=5.,indices=None,fine=0.):
+    def forces(self,xyz,limit=5.,indices=None,fine=0.,per_view=False):
         data=self.sdf if indices is None else self.sdf[:,indices].contiguous()
         cams=self.cams if indices is None else self.cams[indices].contiguous()
         t,d,s,_=data.shape
@@ -126,15 +126,17 @@ class Silhouettes:
         # Bound the transient raster buffers when working on large sheets.
         batch=max(1,38_000_000//(d*s*s))
         if t<=batch:
-            return self._slice(xyz,limit,cams,data,fine)
+            grad,scores=self._slice(xyz,limit,cams,data,fine)
+            return grad,scores if per_view else scores.mean()
         result=torch.empty_like(xyz)
-        score=0.
+        scores=[]
         for start in range(0,t,batch):
             stop=min(start+batch,t)
             grad,match=self._slice(xyz[start:stop],limit,cams,data[start:stop],fine)
             result[start:stop]=grad
-            score=score+match*(stop-start)
-        return result,score/t
+            scores.append(match)
+        scores=torch.cat(scores)
+        return result,scores if per_view else scores.mean()
 
     def _slice(self,xyz,limit,cams,data,fine):
         t,d,s,_=data.shape
@@ -147,5 +149,5 @@ class Silhouettes:
         self.k.call("contour",len(self.edges),d,t,a,self.edges,cams,z,data,grad,n,len(self.edges),s,float(limit),float(fine))
         inside=data<0
         drawn=z!=0
-        score=((inside&drawn).sum((2,3))/(inside|drawn).sum((2,3))).mean()
+        score=((inside&drawn).sum((2,3))/(inside|drawn).sum((2,3)))
         return grad/d,score

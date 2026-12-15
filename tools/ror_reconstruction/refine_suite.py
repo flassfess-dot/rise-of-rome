@@ -96,14 +96,29 @@ def source_cases(version,cases,roster):
     return parents
 
 
-def worker_command(src,version,name,steps,parent=None,folds=False):
+def adaptive_flags(folder,name):
+    """Use only the plain surface/limb solver. Dedicated components have their own constraints."""
+    if any((folder/f).is_file() for f in ("basket.json","feature.json","axle.json","wheels.json")):
+        raise ValueError(f"Use the component solver for {name}")
+    bones=json.loads((folder/"geometry.json").read_bytes())["bones"]
+    flags=["--debris","--mend","--settle"]
+    if bones<252:flags+=["--controls",str(min(108,252-bones))]
+    if name.startswith("villager_") and "_carry" in name:
+        flags+=["--balance","16"]
+    return flags
+
+
+def worker_command(src,version,name,steps,parent=None,folds=False,adaptive=False):
     base=[sys.executable,"-B"]
     args=[name,"--version",version,"--steps",str(steps)]
+    if adaptive and (not parent or not folds or steps<=0):raise ValueError("Invalid adaptive pass")
     if parent and name in {"chariot","chariot_archer","scythed_chariot"}:
+        if adaptive:raise ValueError("Use the carriage solver")
         flags=[] if steps else ["--rim-steps","0"]
         return base+[str(src/"refine_carriage.py")]+args+["--parent",parent]+flags
     if parent:
         flags=["--folds"] if folds else []
+        if adaptive:flags+=adaptive_flags(ROOT/"experiments"/parent/name,name)
         return base+[str(src/"refine_polish.py")]+args+["--parent",parent,"--export"]+flags
     if folds:raise ValueError("Expected a verified parent for fold repair")
     from refine_carried import SUPPORTED
@@ -135,9 +150,9 @@ def refresh_gallery(folder):
     build(versions,candidates,batch=folder.name)
 
 
-def run(folder,units,src,steps,parents=None,folds=False,gallery=False):
+def run(folder,units,src,steps,parents=None,folds=False,gallery=False,adaptive=False):
     parents=parents or {}
-    status=dict(pid=os.getpid(),queue=units,done=[],failed=[],current="",version=folder.name,steps=steps,parents=parents,folds=folds,gallery=gallery)
+    status=dict(pid=os.getpid(),queue=units,done=[],failed=[],current="",version=folder.name,steps=steps,parents=parents,folds=folds,gallery=gallery,adaptive=adaptive)
     def update(msg):
         status.update(status=msg,time=datetime.now().isoformat(timespec="seconds"))
         save(folder/"status.json",status)
@@ -172,7 +187,7 @@ def run(folder,units,src,steps,parents=None,folds=False,gallery=False):
             continue
         dest.mkdir(exist_ok=True,parents=True)
         update("В работе")
-        argv=worker_command(src,folder.name,name,steps,parents.get(name),folds)
+        argv=worker_command(src,folder.name,name,steps,parents.get(name),folds,adaptive)
         with (dest/"run.log").open("ab") as log:
             result=subprocess.run(argv,stdin=subprocess.DEVNULL,stdout=log,stderr=subprocess.STDOUT,
                                   creationflags=subprocess.BELOW_NORMAL_PRIORITY_CLASS)
@@ -193,10 +208,14 @@ def main():
     parser.add_argument("--version",required=True)
     parser.add_argument("--steps",default=330,type=int)
     parser.add_argument("--gallery",action="store_true",help="Rebuild the existing local review with this queue as a candidate")
+    parser.add_argument("--adaptive",action="store_true",help="Continue plain rigs with local topology repair and adaptive surface joints")
     parser.add_argument("--folds",action="store_true",help="Local correction of existing bindings in a continuation")
     parser.add_argument("--from-cases",nargs="+",default=[],metavar="VERSION/UNIT",
                         help="Continue from verified rigs in this order")
     args=parser.parse_args()
+    if args.adaptive:
+        if args.steps<=0:parser.error("--adaptive needs a positive step count")
+        args.folds=True
     if not re.fullmatch(r"[a-z0-9_]+",args.version) or args.steps<int(not args.folds):
         parser.error("Use a simple version identifier and a positive step count (zero allowed with --folds)")
     folder=ROOT/"experiments"/args.version
@@ -221,7 +240,8 @@ def main():
                 if plan.is_file():
                     previous=json.loads(plan.read_bytes())
                     if ((args.from_cases and args.from_cases!=previous["cases"]) or
-                        args.steps!=previous["steps"] or args.folds!=previous.get("folds",False)):
+                        args.steps!=previous["steps"] or args.folds!=previous.get("folds",False) or
+                        args.adaptive!=previous.get("adaptive",False)):
                         raise RuntimeError("The continuation plan changed. Use a new version.")
                 else:
                     if (folder/"source.json").exists():
@@ -230,16 +250,17 @@ def main():
                         src=folder.parent/v/name
                         if not verified(src) or not (src/"skin.npz").is_file():
                             raise RuntimeError(f"Incomplete source {v}/{name}")
+                        if args.adaptive:adaptive_flags(src,name)
                         if args.steps and (src/"basket.json").is_file():
                             raise RuntimeError("Use zero steps and --folds to preserve the basket")
-                    save(plan,dict(cases=args.from_cases,steps=args.steps,folds=args.folds))
+                    save(plan,dict(cases=args.from_cases,steps=args.steps,folds=args.folds,adaptive=args.adaptive))
             src=freeze(folder)
         env=dict(os.environ,PYTHONIOENCODING="utf-8",TMP=str(ROOT),TEMP=str(ROOT),
                  OPENBLAS_NUM_THREADS="1",OMP_NUM_THREADS="1",MKL_NUM_THREADS="1")
         with (folder/"queue.log").open("ab") as log:
             proc=subprocess.Popen([sys.executable,"-B",str(src/"refine_suite.py"),"run",
                                    "--version",args.version,"--steps",str(args.steps)]+(["--folds"] if args.folds else [])+
-                                   (["--gallery"] if args.gallery else []),
+                                   (["--adaptive"] if args.adaptive else [])+(["--gallery"] if args.gallery else []),
                                   creationflags=subprocess.CREATE_NO_WINDOW,
                                   stdin=subprocess.DEVNULL,stdout=log,stderr=subprocess.STDOUT,env=env)
         print(proc.pid,folder/"index.html")
@@ -267,11 +288,12 @@ def main():
             plan=folder/"continue.json"
             if plan.is_file():
                 config=json.loads(plan.read_bytes())
-                if config["steps"]!=args.steps or config.get("folds",False)!=args.folds:
+                if (config["steps"]!=args.steps or config.get("folds",False)!=args.folds or
+                    config.get("adaptive",False)!=args.adaptive):
                     raise ValueError("Options differ from the saved plan")
                 parents=source_cases(folder.name,config["cases"],names)
                 ordered=list(parents)
-            run(folder,ordered,HERE,args.steps,parents,args.folds,args.gallery)
+            run(folder,ordered,HERE,args.steps,parents,args.folds,args.gallery,args.adaptive)
         finally:
             ctypes.windll.kernel32.SetThreadExecutionState(0x80000000)
 

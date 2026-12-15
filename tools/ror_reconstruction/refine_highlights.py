@@ -66,6 +66,22 @@ def compare_versions(case,prior,data,directions,temp):
                                        current_glb=data["hashes"]["walk.glb"])
 
 
+def selection(review,worst=0):
+    """Select the actual accepted GLBs, skipping rejected alternatives."""
+    if review.get("pending") or not review.get("variants"):raise ValueError("Incomplete review")
+    rows=[]
+    for name,variants in review["variants"].items():
+        row=variants[-1]
+        if row["name"]!=name or row.get("regressions"):raise ValueError("Unverified selection")
+        rows.append(row)
+    if not 0<=worst<=len(rows):raise ValueError("Invalid worst count")
+    if worst:
+        rows=sorted(rows,key=lambda a:(a["after"]["worst"],a["name"]))[:worst]
+    else:
+        rows.sort(key=lambda a:a["name"])
+    return [r["version"]+"/"+r["name"] for r in rows]
+
+
 def build(cases,directions=(0,10,8,16),issues=False,title=None,priors=None):
     if priors is not None and (len(priors)!=len(cases) or issues or title is None):
         raise ValueError("Prior comparisons need a separate title, explicit pairs and common directions")
@@ -125,11 +141,20 @@ def assemble(cases,directions,issues,title,priors=None,temp=None):
 
 if __name__=="__main__":
     parser=argparse.ArgumentParser()
-    parser.add_argument("cases",nargs="+",help="version/unit")
+    parser.add_argument("cases",nargs="*",help="version/unit")
     parser.add_argument("--issues",action="store_true",help="Worst direction and both neighbors, separate reel")
     parser.add_argument("--title",help="Additional reel under reel_NAME, preserves both default movies")
     parser.add_argument("--directions",type=int,nargs="+",choices=range(32))
     parser.add_argument("--prior",nargs="+",help="Render a matching earlier version/unit for each case")
+    parser.add_argument("--review",help="Render all accepted cases from review_NAME.json")
+    parser.add_argument("--worst",type=int,default=0,help="Limit a review to this many lowest minimum scores")
     args=parser.parse_args()
+    if args.review:
+        import re
+        if not re.fullmatch(r"[a-z][a-z0-9_]{0,40}",args.review):parser.error("Invalid snapshot")
+        if args.cases or args.prior or not args.title:parser.error("Use --review with a separate --title only")
+        args.cases=selection(json.loads((ROOT/"experiments"/("review_"+args.review+".json")).read_bytes()),args.worst)
+        if args.worst:args.issues=True
+    elif args.worst or not args.cases:parser.error("Specify individual cases or --review")
     if args.directions and args.issues:parser.error("--issues determines the directions")
     build(args.cases,directions=args.directions or (0,10,8,16),issues=args.issues,title=args.title,priors=args.prior)

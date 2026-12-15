@@ -57,7 +57,7 @@ def repair(mesh,skin,tick,iterations=65):
     normal=torch.linalg.cross(base[j]-base[i],base[k]-base[i])
     area=normal.norm(dim=-1).clamp_min(.001)
     normal=normal/area[:,None]
-    locked=np.array([name.startswith(("Wheel.","Detail.","Basket")) for name in skin.names])
+    locked=np.array([name.startswith(("Wheel.","Detail.","Basket")) and name!="Detail.Support" for name in skin.names])
     fixed=locked[skin.ids[:,0]]
     if "Basket" in skin.names:
         # Keep the rigid load and its grasp rigid. The outer wrist blends into

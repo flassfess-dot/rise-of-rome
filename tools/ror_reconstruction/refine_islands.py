@@ -76,3 +76,37 @@ def prune(seq,angle,mesh,skin):
         record["removed"]=reject(record)
         if record["removed"]:remove.append(part)
     return *subset(mesh,skin,remove),report
+
+
+def debris(record,frames):
+    """Only for detached, intersecting shells with negligible visible support."""
+    n=record["vertices"]
+    size=record["diameter"]
+    a,b,c=record["supported"],record["background"],record["visible"]
+    if n>36 or size>22 or not record["crossings"]:return False
+    if n<=24 and size<=6.25 and a<=2 and b>=a and c<=frames*.64:return True
+    # Longer slivers can contain real details. Require overwhelming background
+    # evidence and less than one unexplained interior pixel per view on average.
+    return (a<=.02*frames and b>=max(24,8*a) and c-a-b<frames and
+            record["supported_views"]<=.012*frames)
+
+
+def prune_crossings(seq,angle,mesh,skin):
+    from refine_fair import Replay
+    from refine_rolling import pieces
+    if any(n.startswith(("Wheel.","Basket","Detail.")) for n in skin.names):
+        raise ValueError("Check protected components separately")
+    parts=pieces(mesh)[1:]
+    if not parts:return mesh,skin,[]
+    pairs=Replay(mesh,skin).collisions()
+    tri=mesh.faces[pairs[:,1:],0]
+    parts=[a for a in parts if len(a)<=36 and np.linalg.norm(np.ptp(mesh.vertices[a],axis=0))<=22.
+           and np.isin(tri,a).any()]
+    report=evidence(seq,angle,mesh,skin,parts)
+    remove=[]
+    for part,record in zip(parts,report):
+        record.update(crossings=int(np.isin(tri,part).any(1).sum()),
+                      diameter=float(np.linalg.norm(np.ptp(mesh.vertices[part],axis=0))))
+        record["removed"]=debris(record,seq.period*32)
+        if record["removed"]:remove.append(part)
+    return *subset(mesh,skin,remove),report

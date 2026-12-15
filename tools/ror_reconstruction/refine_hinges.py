@@ -36,7 +36,7 @@ def untangle(m,skin,tick,iterations=160,protected=()):
     if not len(orig):return m,skin,stats
     mask=patch_mask(m,orig,graph(m))
     fixed=np.array([n.startswith(("Wheel.","Basket")) or
-                    (n.startswith("Detail.") and n!="Detail.Frame") for n in skin.names])
+                    (n.startswith("Detail.") and n not in ("Detail.Frame","Detail.Support")) for n in skin.names])
     mask[(fixed[skin.ids]&(skin.weights>0)).any(1)]=0.
     mask[list(protected)]=0.
     idx=np.flatnonzero(mask>0.)

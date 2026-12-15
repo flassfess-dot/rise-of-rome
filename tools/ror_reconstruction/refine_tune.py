@@ -21,9 +21,19 @@ def quaternion_step(v):
                         f*(x*z-y), f*(y*z+x), 1-f*(x*x+y*y)),dim=-1).reshape(*x.shape,3,3)
 
 
-def optimize(seq,mesh,skin,angle,tick,iterations=160,learn_rest=True,clearance=None,polish=False,precise=False,subdivided=False,shape_filter=None,settle=False):
+def focus_gain(matches,view,strength):
+    """Raise pressure on frames lagging the simultaneous opposite views."""
+    lag=matches.median(dim=1).values-matches[:,view]
+    gap=(lag-.025).clamp(min=0.,max=.18)
+    gain=(gap+.25*gap.roll(1)+.25*gap.roll(-1))/1.5
+    return (gain*strength)[:,None,None]
+
+
+def optimize(seq,mesh,skin,angle,tick,iterations=160,learn_rest=True,clearance=None,polish=False,precise=False,subdivided=False,shape_filter=None,settle=False,balance=0.):
     if iterations<1:raise ValueError("Positive iteration count required")
+    if balance<0 or (balance and not precise):raise ValueError("Balancing requires a precision pass")
     model=Silhouettes(seq,angle,mesh)
+    view=None
     contacts=Contact(model)
     v=gpu(mesh.vertices)
     p0=gpu(skin.pos)
@@ -115,7 +125,15 @@ def optimize(seq,mesh,skin,angle,tick,iterations=160,learn_rest=True,clearance=N
         if polish:pressure=1.6+frac*.4
         if precise:pressure=2.2+frac*.8
         if settle:pressure=2.93+frac*.07
-        gradient,score=model.forces(xyz.detach().contiguous(),limit=1.2 if polish else 6.-4.7*frac,fine=pressure)
+        current=xyz.detach().contiguous()
+        gradient,scores=model.forces(current,limit=1.2 if polish else 6.-4.7*frac,fine=pressure,per_view=True)
+        score=scores.mean()
+        if balance:
+            if view is None:
+                view=int(scores.amin(0).argmin().item())
+            gains=focus_gain(scores,view,balance)
+            extra,_=model.forces(current,limit=2.,fine=1.5,indices=[view])
+            gradient.add_(extra*gains/model.views)
         # Penalize distortion relative to the bind surface, with a stiffer barrier
         # at severe collapse or stretch. Rigid motion costs nothing.
         edges=xyz[:,b]-xyz[:,a]
@@ -175,6 +193,7 @@ def optimize(seq,mesh,skin,angle,tick,iterations=160,learn_rest=True,clearance=N
         if it%10==0 or it==iterations:
             row=dict(iteration=it,peak=contacts.peak,crossings=contacts.total,flips=int(flipped.item()),mean=score.item(),max_stretch=(distance/rest_length).max().item(),
                      smooth=float(temporal.detach()),penalty=float(regularizer.detach()))
+            row.update(minimum=scores.amin().item(),focused_view=view)
             history.append(row)
             tick([it,round(row["mean"],6),round(row["max_stretch"],2),round(row["penalty"]),row["flips"],contacts.peak,contacts.total])
             if not np.isfinite(row["penalty"]):
@@ -188,6 +207,10 @@ def optimize(seq,mesh,skin,angle,tick,iterations=160,learn_rest=True,clearance=N
             elif polish:
                 merit-=.003*(contacts.peak>0)+.00003*contacts.peak
             elif frac<.40:merit-=1.
+            if balance:
+                # The reported scores stay uniformly weighted across all views.
+                merit+=.042*(row["minimum"]-history[0]["minimum"])
+                if row["mean"]<history[0]["mean"]-.0004:merit-=1.
             if best is None or merit>best[0]:
                 best=(merit,[x.detach().cpu().double().numpy() for x in (rot,pos,rest,weights)])
         if it==iterations:break

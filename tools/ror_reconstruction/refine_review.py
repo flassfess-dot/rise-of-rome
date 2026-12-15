@@ -9,6 +9,7 @@ from collections import defaultdict
 
 from refine_source import ROOT, ASSETS, discover
 from refine_suite import verified
+from refine_bind import result as bind_result
 from night_worker import save,sha
 from night_batch import select
 
@@ -48,6 +49,13 @@ def regressions(accepted,candidate):
         check=candidate.get("feature")
         if not check or check["max_pairs"][2] or check["rigid_error_px"]>.001:
             flags.append("жёсткость линии")
+        if (candidate.get("guided") or "cap_gap_px" in (check or {}) or
+                "cap_gap_px" in (accepted.get("feature") or {})):
+            ends=(check or {}).get("cap_distances_px",[])
+            if (not check or check["max_pairs"][1] or len(ends)!=candidate["samples"] or
+                not ends or any(len(pair)!=2 or not all(0<=d<=1. for d in pair) for pair in ends) or
+                check.get("cap_gap_px")!=max(max(pair) for pair in ends)):
+                flags.append("крепление линии")
     if accepted.get("carried"):
         prior=accepted["carried"]
         item=candidate.get("carried")
@@ -55,6 +63,12 @@ def regressions(accepted,candidate):
             item["max_pairs"][2]>prior["max_pairs"][2] or item["rigid_error_px"]>.001 or
             item["grip_worst_px"] is None or item["grip_worst_px"]>1.0):
             flags.append("корзина")
+    # Retain the lighter rig when only sub-pixel rounding changed after a patch split.
+    if (candidate.get("controls") and candidate.get("bones",0)>accepted.get("bones",0) and
+        max(b[k]-a[k] for k in ("mean","worst","bottom"))<.00001 and a["rgb_mae"]-b["rgb_mae"]<.01 and
+        candidate["total_pairs"]>=accepted["total_pairs"] and
+        candidate["topology"].get("rest_crossing_pairs",0)>=accepted["topology"].get("rest_crossing_pairs",0)):
+        flags.append("добавлены кости без заметного выигрыша")
     if candidate["loop"]>1.e-5:flags.append("стык цикла")
     topo=candidate["topology"]
     if "rest_crossing_pairs" in accepted.get("topology",{}) or "rest_crossing_pairs" in topo:
@@ -94,6 +108,13 @@ def build(versions,candidates=(),batch=None,snapshot=None):
                       keys=r["registration"]["period"]*32,checks=r["checks"],
                       wheels=load("wheels.json"),detail=load("detail.json"),narrow=load("thin-region.json"),
                       separation=load("separation.json"),contacts=load("contacts.json"),islands=load("islands.json"))
+            data["guided"]=any((folder/k).is_file() for k in ("guide.json","profile.json"))
+            if (folder/"repair.json").is_file():data["repair"]=load("repair.json")["visibility"]["counts"]
+            if "rest_crossing_pairs" not in data["topology"]:
+                record=bind_result(root,r["hashes"]["walk.glb"])
+                if record and record["topology"]==r["topology"]:
+                    data["topology"]["rest_crossing_pairs"]=record["rest_crossing_pairs"]
+                    data["bind_report"]="bind_checks/"+record["glb"]+".json"
             audit=ROOT/"consistency"/(key+".json")
             data["conflict"]=None
             if audit.is_file():
@@ -101,6 +122,7 @@ def build(versions,candidates=(),batch=None,snapshot=None):
                 if report["registration"]==r["registration"]:
                     data["conflict"]=report["worst"]
             geometry=load("geometry.json")
+            data.update(bones=geometry["bones"],controls=(folder/"controls.json").is_file())
             data.update(reference=hashlib.sha256(json.dumps([r["registration"],r["angle"],r["previous_hash"]],
                                     sort_keys=True).encode()).hexdigest(),
                         total_pairs=sum(geometry["crossing_pairs"]),carried=geometry.get("carried"),feature=geometry.get("feature"),rolling=geometry.get("rolling"),regressions=[])
@@ -136,6 +158,8 @@ def build(versions,candidates=(),batch=None,snapshot=None):
         if x["feature"]:
             z=x["feature"]
             note+=f' · макс. пар на теле {z["max_pairs"][0]}, с линией {z["max_pairs"][1]}, внутри линии {z["max_pairs"][2]}'
+            if "cap_gap_px" in z:
+                note+=f' · <a href="{base}geometry.json">Макс. зазор у концов {z["cap_gap_px"]:.2f} пикс.</a>'
         if x["wheels"]:
             z=x["wheels"]
             note=f'Спиц {z["source"]["spokes"]} · оборотов {z["refined"]["turns"]:.3f} · ошибка профиля {z["profile_mae_before"]:.1%} → {z["profile_mae_after"]:.1%}'
@@ -154,10 +178,14 @@ def build(versions,candidates=(),batch=None,snapshot=None):
             note+=f' <a href="../consistency/{name}.json">Исходник D{z["direction"]:02} · фаза {1+z["phase"]} · расхождение {z["conflict_3"]} / {z["pixels"]} пикс.</a>'
         bind_count=x["topology"].get("rest_crossing_pairs")
         if bind_count is not None:
-            note+=f' · В исходной позе пересечений {bind_count}'
+            url=x.get("bind_report",base+"geometry.json")
+            note+=f' · <a href="{url}">В исходной позе пересечений {bind_count}</a>'
         if x["islands"]:
             n=sum(bool(part["removed"]) for part in x["islands"])
             note+=f' <a href="{base}islands.json">Убрано фрагментов · {n} из {len(x["islands"])}</a>'
+        if x.get("repair"):
+            record=x["repair"]
+            note+=f' <a href="{base}repair.json">Перестройка · добавлено пикселей в просветах {record["filled_openings"]}</a>'
         if x["carried"]:
             z=x["carried"]
             note+=f' Корзина · пик пересечений с телом {z["max_pairs"][1]} · внутри {z["max_pairs"][2]}'
@@ -166,7 +194,7 @@ def build(versions,candidates=(),batch=None,snapshot=None):
         if x["regressions"]:
             note+="<br>Оставлена предыдущая версия. Причина — "+", ".join(x["regressions"])
         if note:note=f'<div class="note">{note}</div>'
-        flag="risk" if x["peak_pairs"] else "pass"
+        flag="risk" if x["peak_pairs"] or bind_count!=0 else "pass"
         return f'''<tr class="{"alt" if alternate else "main"}"><td>{name}<small>{tag}</small></td>
         <td>{a["mean"]:.2%}</td><td><strong>{b["mean"]:.2%}</strong></td>
         <td>{b["worst"]:.2%}<small>D{b["view"]:02} · фаза {1+b["phase"]}</small></td>
@@ -181,24 +209,57 @@ def build(versions,candidates=(),batch=None,snapshot=None):
     count=len(current)
     mean=sum(z["after"]["mean"] for z in current)/max(1,count)
     passing=sum(z["after"]["mean"]>=.99 for z in current)
-    clear=sum(z["peak_pairs"]==0 for z in current)
+    clear_motion=sum(z["peak_pairs"]==0 for z in current)
+    bind_checked=sum("rest_crossing_pairs" in z["topology"] for z in current)
+    clear=sum(z["peak_pairs"]==0 and z["topology"].get("rest_crossing_pairs")==0 for z in current)
+    keys=sum(z["keys"] for z in current)
+    keys_99=sum(z["after"]["keys_99"] for z in current)
     pending=sorted(wanted-set(order))
     stamp=datetime.now().isoformat(" ",timespec="minutes")
-    save(root/f"{label}.json",dict(time=stamp,versions=versions,candidates=candidates,mean=mean,over99=passing,clear=clear,
-                                pending=pending,variants=dict(models)))
+    save(root/f"{label}.json",dict(time=stamp,versions=versions,candidates=candidates,mean=mean,over99=passing,clear=clear,clear_motion=clear_motion,bind_checked=bind_checked,
+                                pending=pending,keys=keys,keys_99=keys_99,variants=dict(models)))
     highlight=""
     if (root/"highlights.mp4").is_file() and (root/"highlights.json").is_file():
         reel=json.loads((root/"highlights.json").read_bytes())
         if sha(root/"highlights.mp4")==reel["sha256"]:
-            highlight=f'<p><a href="highlights.mp4">Общий ролик · {reel["frames"]/reel["fps"]:.1f} с</a></p>'
+            highlight=f'<p><a href="highlights.mp4">Первый общий ролик · {reel["frames"]/reel["fps"]:.1f} с</a></p>'
+    selected={z["version"]+"/"+z["name"] for z in current}
     for manifest in sorted(root.glob("reel_*.json")):
         if not re.fullmatch(r"reel_[a-z][a-z0-9_]{0,40}",manifest.stem):continue
         film=manifest.with_suffix(".mp4")
         reel=json.loads(manifest.read_bytes())
         if not film.is_file() or sha(film)!=reel["sha256"]:continue
         title={"carriages":"Колесницы · с первой сборкой",
+               "archers":"Лучники · с предыдущей версией",
+               "archers_atlas":"Лучники · после уточнения текстуры на 45 фазах",
+               "baskets":"Корзины · с первой сборкой",
+               "fine_lines":"Лучники · с первой сборкой",
+               "carriers":"Переноска груза · с первой сборкой",
+               "surfaces":"Движение и складки · с предыдущей версией",
+               "difficult":"Сложные ракурсы · проверка после правок",
                "wheels":"Колесницы · с предыдущей версией"}.get(manifest.stem[5:],manifest.stem[5:])
-        highlight+=f'<p><a href="{film.name}">{title} · {reel["frames"]/reel["fps"]:.1f} с</a></p>'
+        if re.fullmatch(r"reel_(roster|difficult)[0-9]*",manifest.stem):
+            full=manifest.stem.startswith("reel_roster")
+            title="Все модели" if full else "Худшие ракурсы и две соседние камеры"
+            cases={entry["case"] for entry in reel["chapters"]}
+            matched=cases==selected if full else cases.issubset(selected)
+            if not matched:title+=" · предыдущая подборка"
+            markers=[]
+            seen=set()
+            for item in reel["chapters"]:
+                n=item["start"] if full else item.get("worst_frame")
+                key=item["case"]
+                if n is None or key in seen:continue
+                seen.add(key)
+                t=n/reel["fps"]
+                start=t if full else max(0.,t-.5)
+                markers.append(f'<a href="{film.name}#t={start:.2f}">{int(t)//60}:{int(t)%60:02} · '
+                               f'{html.escape(key.split("/")[-1])} · D{item["view"]:02}</a>')
+            highlight=(f'<p><a href="{film.name}">{title} · {reel["frames"]/reel["fps"]:.1f} с</a></p>'
+                       f'<details><summary>Перейти к модели · {len(markers)}</summary>'
+                       +"<br>".join(markers)+"</details>")+highlight
+        else:
+            highlight+=f'<p><a href="{film.name}">{title} · {reel["frames"]/reel["fps"]:.1f} с</a></p>'
     if (root/"issues.mp4").is_file() and (root/"issues.json").is_file():
         reel=json.loads((root/"issues.json").read_bytes())
         if sha(root/"issues.mp4")==reel["sha256"]:
@@ -211,7 +272,7 @@ def build(versions,candidates=(),batch=None,snapshot=None):
                 when=int(second)
                 markers.append(f'<a href="issues.mp4#t={max(0.,second-.5):.2f}">'
                                f'{when//60}:{when%60:02} · {html.escape(key)} · D{item["view"]:02}</a>')
-            highlight+=f'<details><summary>Проблемные места · {len(markers)} моделей</summary>'
+            highlight+=f'<details><summary>Ранние проблемные места · {len(markers)} моделей</summary>'
             highlight+=f'<p><a href="issues.mp4">Весь ролик · {reel["frames"]/reel["fps"]:.1f} с</a></p>'
             highlight+='<p>Худший ракурс и два соседних. Ссылки открывают видео за полсекунды до худшей позы. '
             highlight+='Метки указывают время этой позы в конкретном варианте модели.</p>'+"<br>".join(markers)+"</details>"
@@ -234,12 +295,13 @@ def build(versions,candidates=(),batch=None,snapshot=None):
     <section><div>Собрано<strong>{count} / {len(wanted)}</strong></div>
     <div>Среднее по готовым<strong>{mean:.2%}</strong></div>
     <div>Силуэт от 99% в среднем<strong>{passing} / {count}</strong></div>
-    <div>Без пересечений в проверке<strong>{clear} / {count}</strong></div></section>
+    <div>Чистая исходная поза и ходьба<strong>{clear} / {count}</strong></div></section>
     <p>Видео показывает оригинал, ночную сборку и текущий вариант. Сначала идут модели с самыми низкими
     оценками отдельного кадра. Для каждой взят последний проверенный вариант в указанном списке версий.
     Результаты экспериментов могут уступать предыдущим по отдельным показателям.
     Дополнительный проход заменяет основную строку только после сопоставления силуэта, цвета,
     пересечений и геометрии. Причины отклонения видны в раскрытых строках.</p>
+    <p>Совпадение от 99% у {keys_99} из {keys} отдельных кадров. Исходная поза проверена у {bind_checked} из {count} моделей. Без пересечений в движении · {clear_motion} из {count}.</p>
     <details><summary>Как читать таблицу</summary><p>Среднее и минимум IoU рассчитаны по всем фазам с 32 направлений.
     «Низ» показывает нижнюю треть в двух профилях. RGB показывает среднюю ошибку цвета от 0 до 255
     на общих пикселях. В столбце «Пары» указаны пиковое число пересекающихся пар треугольников и

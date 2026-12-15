@@ -51,7 +51,7 @@ def validate_parent(src,mesh,skin,scale):
         raise ValueError("Source animation differs from GLB")
 
 
-def trial(name,version,parent,steps,review,precise=False,split=0,protect=False,settle=False,folds=False,islands=False):
+def trial(name,version,parent,steps,review,precise=False,split=0,protect=False,settle=False,folds=False,islands=False,guide=False,profile=False,balance=0.,debris=False,controls=0,mend=False):
     if settle:precise=True
     if steps<0 or (precise and steps==0):raise ValueError("Invalid pass length")
     start=time.monotonic()
@@ -81,26 +81,67 @@ def trial(name,version,parent,steps,review,precise=False,split=0,protect=False,s
     if "Detail.01" in skin.names:
         from refine_thin import continuation
         if islands or split:raise ValueError("Keep the thin component and its adjacent surface intact")
+        if profile and "Detail.Support" in skin.names:
+            from refine_guide import prune_residue
+            m,skin,fragments=prune_residue(seq,ang,m,skin)
+            save(dest/"islands.json",fragments)
+            tick(("residue",sum(row["removed"] for row in fragments),len(fragments)))
         line,guard=continuation(src,dest,m,skin,seq,steps>0)
+    if guide:
+        if line is None:raise ValueError("No line to follow")
+        from refine_guide import continuation_guide
+        skin,record=continuation_guide(m,skin,name)
+        save(dest/"guide.json",record)
+    if profile:
+        if line is None:raise ValueError("No line to profile")
+        from refine_profile import apply_profile
+        m,record=apply_profile(m,skin,line,seq)
+        save(dest/"profile.json",record)
+        tick(("profile",record["initial_hits"],record["hits"],record["initial_iou"],record["iou"]))
     if islands:
         from refine_islands import prune
         if steps or split or basket:raise ValueError("Isolate component removal in its own pass")
         m,skin,detail=prune(seq,ang,m,skin)
         save(dest/"islands.json",detail)
         tick(("shells",detail))
+    if debris:
+        from refine_islands import prune_crossings
+        if islands or guide or profile or line or basket:raise ValueError("Use component-specific pass")
+        m,skin,fragments=prune_crossings(seq,ang,m,skin)
+        save(dest/"islands.json",fragments)
+        tick(("intersecting debris",sum(row["removed"] for row in fragments),len(fragments)))
+    repaired=False
+    if mend:
+        from refine_seal import mend as mend_patch,compare_masks
+        old=(m,skin)
+        m,skin,details=mend_patch(m,skin,tick)
+        if details:
+            visibility=compare_masks(seq,ang,old,(m,skin))
+            tick(("repair mask",visibility["counts"]))
+            save(dest/"repair.json",dict(patches=details,visibility=visibility))
+            repaired=details[-1]["after"]==0
+        del old
+        torch.cuda.empty_cache()
     if split:
         from refine_split import refine
         if split<1:raise ValueError("Positive subdivision budget required")
         m,skin=refine(m,skin,split,tick)
+    if controls:
+        if not precise or not steps:raise ValueError("Adaptive joints require a precision pass")
+        from refine_controls import adaptive
+        skin,extra=adaptive(seq,ang,m,skin,controls)
+        save(dest/"controls.json",extra)
+        tick(("patches",len(extra),len(skin.names)))
+        torch.cuda.empty_cache()
     if protect:
         from dataclasses import replace
-        if rec["max_pairs"] or any(not name.startswith("Surface.") for name in skin.names[1:]):
+        if (rec["max_pairs"] and not repaired) or any(not name.startswith("Surface.") for name in skin.names[1:]):
             raise ValueError("Protect requires a clean parent with independent surface controls")
         reference=m.copy()
         baseline=replace(skin,weights=skin.weights.copy(),world=skin.world.copy(),pos=skin.pos.copy())
     history=[]
     if steps:
-        m,skin,history=optimize(seq,m,skin,ang,tick,steps,polish=True,precise=precise,subdivided=bool(split or settle),settle=settle,clearance=guard)
+        m,skin,history=optimize(seq,m,skin,ang,tick,steps,polish=True,precise=precise,subdivided=bool(controls or split or settle or guide or profile or (balance and not rec['max_pairs'])),settle=settle,clearance=guard,balance=balance)
         torch.cuda.empty_cache()
     from refine_subframe import repair
     m,contacts=repair(m,skin,tick)
@@ -121,7 +162,7 @@ def trial(name,version,parent,steps,review,precise=False,split=0,protect=False,s
     np.savez(dest/"surface.npz",v=m.vertices,f=m.faces)
     skin.save(dest/"skin.npz")
     save(dest/"history.json",history)
-    save(dest/"parent.json",dict(version=parent,hash=rec["hashes"]["walk.glb"],steps=steps,precise=precise,split=split,protect=protect,settle=settle,folds=folds,islands=islands))
+    save(dest/"parent.json",dict(version=parent,hash=rec["hashes"]["walk.glb"],steps=steps,precise=precise,split=split,protect=protect,settle=settle,folds=folds,islands=islands,guide=guide,profile=profile,balance=balance,debris=debris,controls=controls,mend=mend))
     if review:
         torch.cuda.empty_cache()
         export(unit,seq,lib,ang,bind,m,skin,prev,dest,tick)
@@ -146,11 +187,17 @@ if __name__=="__main__":
     parser.add_argument("--steps",type=int,default=150)
     parser.add_argument("--split",type=int,default=0,help="Maximum number of edge midpoints")
     parser.add_argument("--protect",action="store_true",help="Restore clean motion locally before export")
+    parser.add_argument("--controls",type=int,default=0,help="Split this many high-residual surface controls")
+    parser.add_argument("--mend",action="store_true",help="Replace small self-intersecting patches with a checked triangulation")
+    parser.add_argument("--debris",action="store_true",help="Audit disconnected intersecting fragments before fitting")
     parser.add_argument("--islands",action="store_true",help="Audit disconnected fragments with --steps 0")
+    parser.add_argument("--profile",action="store_true",help="Fit one rigid section to the registered thin pixels")
+    parser.add_argument("--balance",type=float,default=0.,help="Pressure on the weakest view in a precision pass")
+    parser.add_argument("--guide",action="store_true",help="Stabilize the skin around the tracked line")
     parser.add_argument("--folds",action="store_true",help="Local skin and surface fairing after contact correction")
     parser.add_argument("--settle",action="store_true",help="Small final corrections to an already fitted pose")
     parser.add_argument("--precise",action="store_true")
     parser.add_argument("--export",action="store_true")
     args=parser.parse_args()
     for name in args.names:
-        trial(name,args.version,args.parent,args.steps,args.export,args.precise,args.split,args.protect,args.settle,args.folds,args.islands)
+        trial(name,args.version,args.parent,args.steps,args.export,args.precise,args.split,args.protect,args.settle,args.folds,args.islands,args.guide,args.profile,args.balance,args.debris,args.controls,args.mend)
