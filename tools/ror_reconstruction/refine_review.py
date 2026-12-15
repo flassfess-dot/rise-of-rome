@@ -192,12 +192,76 @@ def valid_stride(candidate):
         return False
 
 
+def valid_attachment(candidate):
+    """Match the locked tracks to the exported component audit."""
+    data=candidate.get("corrective") or {}
+    if "attachment" not in data:return True
+    try:
+        item=data["attachment"]
+        count=candidate["samples"]
+        kind=item["kind"]
+        joint=item["joints"]
+        n=item["counts"]
+        if not (kind in ("feature","basket","axle")
+                and not any(k in data for k in ("stride","surface_patch"))
+                and item["output"]==candidate["glb"] and item["source"]==data["parent"]["hash"]
+                and item["frames"]*4==count and len(item["errors_px"])==2 and item["maximum_px"]==0.
+                and all(0<=err<=.008 for err in item["errors_px"])
+                and len(n)==len(joint) and 0<min(n) and sum(n)==item["rigid"]
+                and item["rigid"]<=item["locked"]<candidate["topology"]["vertices_after_weld"]):
+            return False
+        rounding=item.get("serialized")
+        if rounding is not None and not (kind=="basket" and rounding["pairs"]>0
+                and 0<=rounding["rounding_px"]<=.0001 and rounding["remaining"]==0):
+            return False
+        section=item.get("section")
+        if section is not None:
+            wheels=candidate["wheels"]
+            target=section["goal"]
+            now=section["coverage"]
+            old=section["prior_coverage"]
+            if not (kind=="axle" and section["spokes"]==wheels["source"]["spokes"]
+                    and 0<=section["gain"]<=.30 and 0<=section["depth"]<=.30
+                    and 0<section["adjusted"]<item["rigid"] and 0<section["maximum_px"]<=1.
+                    and .70<=section["edge_min"]<=section["edge_max"]<=1.30 and section["area_min"]>=.43
+                    and 0<=wheels["profile_mae_after"]==section["mae"]<section["prior_mae"]<=1.
+                    and target==wheels["source"]["coverage"] and now==wheels["refined"]["coverage"]
+                    and len(target)==len(now)==len(old)==2
+                    and all(0<=a<=1. and 0<=b<=1. and 0<=c<=1. and abs(b-a)<abs(c-a)
+                            for a,b,c in zip(target,now,old))):
+                return False
+        if kind=="feature":
+            f=candidate["feature"]
+            dist=f["cap_distances_px"]
+            return (joint==["Detail.01"] and n[0] in candidate["topology"]["component_vertices"]
+                    and 0<=f["rigid_error_px"]<=.001 and f["max_pairs"]==[0,0,0]
+                    and len(dist)==len(f["pairs"])==count and all(x==[0,0,0] for x in f["pairs"])
+                    and all(len(row)==2 and all(0<=d<=1. for d in row) for row in dist)
+                    and f["cap_gap_px"]==max(max(row) for row in dist) and bool(candidate["detail"]))
+        if kind=="basket":
+            f=candidate["carried"]
+            return (joint==["Basket.Shell"] and n[0] in candidate["topology"]["component_vertices"]
+                    and 0<=f["rigid_error_px"]<=.001 and f["max_pairs"]==[0,0,0]
+                    and len(f["body_basket_pairs"])==len(f["palm_min_px"])==count
+                    and all(x==[0,0,0] for x in f["body_basket_pairs"])
+                    and all(0<=v<=1. for v in f["palm_min_px"]) and f["grip_worst_px"]==max(f["palm_min_px"]))
+        f=candidate["rolling"]
+        wheels=candidate["wheels"]
+        return (joint==["Wheel.R","Wheel.L"] and 0<=f["rigid_error_px"]<=.001
+                and f["openings"]==[wheels["source"]["spokes"]]*2
+                and f["max_pairs"]==[0]*7 and len(f["pairs"])==count and all(x==[0]*7 for x in f["pairs"])
+                and f["axis_dot"]>=.99999 and len(f["rotation"])==2
+                and all(abs(x["turns"]-1.)<=.0001 and 0<=x["max_step_error_deg"]<=.01 for x in f["rotation"]))
+    except (TypeError,KeyError,ValueError,IndexError):
+        return False
+
+
 def valid_correction(candidate):
     """Both replays must independently reproduce the same bounded cyclic controls."""
     data=candidate.get("corrective") or {}
     dense=candidate.get("dense") or {}
     count=candidate["samples"]
-    if not valid_surface_patch(candidate) or not valid_stride(candidate):return False
+    if not valid_surface_patch(candidate) or not valid_stride(candidate) or not valid_attachment(candidate):return False
     try:
         last=data["guard"][-1]
         k=data["knots"]
@@ -289,6 +353,9 @@ def regressions(accepted,candidate):
     patch=(candidate.get("corrective") or {}).get("surface_patch")
     if patch and (not isinstance(patch,dict) or patch.get("source")!=accepted.get("glb")):
         flags.append("другая исходная поверхность")
+    item=(candidate.get("corrective") or {}).get("attachment")
+    if item and (not isinstance(item,dict) or item.get("source")!=accepted.get("glb")):
+        flags.append("другое основание для проверки предмета")
     stride=(candidate.get("corrective") or {}).get("stride")
     if stride and (not isinstance(stride,dict) or stride.get("source")!=accepted.get("glb")):
         flags.append("другая исходная походка")
@@ -306,6 +373,11 @@ def regressions(accepted,candidate):
         flags.append("рисунок и вращение четырёх колёс")
     if accepted.get("wheels"):
         prior=accepted["wheels"]
+        section=item.get("section") if isinstance(item,dict) else None
+        if section is not None and (not isinstance(section,dict)
+                or section.get("prior_coverage")!=prior["refined"].get("coverage")
+                or section.get("prior_mae")!=prior["profile_mae_after"]):
+            flags.append("другой исходный профиль спиц")
         new=candidate.get("wheels")
         check=candidate.get("rolling")
         if (not new or new["source"]!=prior["source"] or
@@ -537,6 +609,12 @@ def build(versions,candidates=(),batch=None,snapshot=None,baseline=None):
         if x.get("corrective") and x["corrective"].get("guard"):
             z=x["corrective"]
             last=z["guard"][-1]
+            if isinstance(z.get("attachment"),dict) and valid_attachment(x):
+                item=z["attachment"]
+                note+=f' · защищено {item["locked"]} вершин, из них {item["rigid"]} на жёстких деталях'
+                if item.get("section"):
+                    s=item["section"]
+                    note+=f' · ошибка профиля спиц {s["prior_mae"]:.4f} → {s["mae"]:.4f}'
             if isinstance(z.get("surface_patch"),dict) and valid_surface_patch(x):
                 patch=z["surface_patch"]
                 if "orientation" in patch:

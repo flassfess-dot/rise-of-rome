@@ -24,7 +24,28 @@ def check_equal(a,b):
         raise ValueError("Geometry, UVs or motion changed")
 
 
-def repaint(unit,parent,version,diffusion):
+def check_corrective(src,record,mesh,scale):
+    """Continue only from a fully checked plain corrective export."""
+    from refine_deform import replay_error
+    from refine_dense import result
+    meta=json.loads((src/"corrective.json").read_bytes())
+    if (any(k in meta for k in ("attachment","stride","surface_patch"))
+            or any((src/k).exists() for k in ("feature.json","basket.json","axle.json","oars.json","drums.json"))):
+        raise ValueError("This pass requires a plain corrected surface")
+    report=json.loads((src/"geometry.json").read_bytes())
+    reference=report["crossing_pairs"]
+    digest=record["hashes"]["walk.glb"]
+    audit=result(ROOT/"experiments",digest,reference,report["topology"]["rest_crossing_pairs"])
+    if not audit or audit["substeps"]!=16 or audit["peak"] or audit["rest"] or "corrective" not in audit:
+        raise ValueError("Unverified correction")
+    with np.load(src/"correction.npz") as data:
+        if not np.array_equal(data["base"],mesh.vertices):raise ValueError("Different base shape")
+        error=replay_error(src/"walk.glb",mesh,scale,data["points"])
+        if not error<=.008:raise ValueError("Cannot reproduce animation")
+    return meta
+
+
+def repaint(unit,parent,version,diffusion,corrective=False):
     name=unit.name
     start=time.monotonic()
     def tick(v):print(name,round(time.monotonic()-start,1),v,flush=True)
@@ -40,7 +61,8 @@ def repaint(unit,parent,version,diffusion):
         raise ValueError("References changed")
     m=load_surface(src,seq.orbit.meters_per_pixel)
     skin=Skin.load(src/"skin.npz")
-    validate_parent(src,m,skin,seq.orbit.meters_per_pixel)
+    if corrective:meta=check_corrective(src,record,m,seq.orbit.meters_per_pixel)
+    else:validate_parent(src,m,skin,seq.orbit.meters_per_pixel)
     original=playback(src/"walk.glb")
     base=src/"unpainted.glb" if (src/"unpainted.glb").exists() else src/"walk.glb"
     check_equal(original,playback(base))
@@ -55,17 +77,30 @@ def repaint(unit,parent,version,diffusion):
     rays,raw=samples(seq,angle,base,rows=seq.period,cap=12_000_000)
     save(dest/"parent.json",dict(version=parent,hash=record["hashes"]["walk.glb"],base=sha(base),
                                  rays=len(rays),rows=seq.period,diffusion=diffusion))
-    tex=refine(raw,rays,passes=18,diffusion=diffusion,anchor=.03)
+    if corrective:
+        settings=dict(passes=90,diffusion=diffusion,anchor=.003,robust_floor=1.6)
+        tex=refine(raw,rays,**settings)
+    else:
+        tex=refine(raw,rays,passes=18,diffusion=diffusion,anchor=.03)
     del rays
     torch.cuda.empty_cache()
     replace_atlas(base,dest/"walk.glb",tex)
     check_equal(original,playback(dest/"walk.glb"))
+    if corrective:
+        shutil.copyfile(src/"correction.npz",dest/"correction.npz")
+        if sha(dest/"correction.npz")!=record["hashes"]["correction.npz"]:raise ValueError("Correction changed")
+        meta.update(texture=settings,prior_texture=record["hashes"]["walk.glb"])
+        save(dest/"corrective.json",meta)
     del original
     assess(unit,seq,native(ROOT),angle,record["bind"],skin,prev,dest,tick,4,True)
+    if corrective:
+        from refine_dense import inspect
+        inspect(version+"/"+name,unit,16)
 
 
 if __name__=="__main__":
     parser=argparse.ArgumentParser()
+    parser.add_argument("--corrective",action="store_true",help="Refit a shared texture without changing the existing shape keys")
     parser.add_argument("--version",required=True)
     parser.add_argument("--diffusion",type=float,default=.65)
     parser.add_argument("cases",nargs="+",help="version/unit")
@@ -79,4 +114,4 @@ if __name__=="__main__":
     units=discover(ASSETS)
     for case in args.cases:
         parent,name=case.split("/")
-        repaint(units[name],parent,args.version,args.diffusion)
+        repaint(units[name],parent,args.version,args.diffusion,args.corrective)

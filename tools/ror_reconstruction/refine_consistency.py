@@ -10,7 +10,13 @@ from refine_contours import Kernels,gpu
 from refine_source import PixelCentre,ASSETS,ROOT,discover
 
 
-def conflicts(k,cameras,masks,views,radius):
+def conflicts(k,cameras,masks,views,radius,footprint=False):
+    """Minimum incompatible directions along each source ray, allowing one pixel.
+
+    For unit orthographic cameras, a half-pixel square and half a depth
+    step project at most sqrt(3)/2 px away from the sample on either axis.
+    One extra pixel in all directions bounds those rounding differences.
+    """
     count,s,w=masks.shape
     if w!=s or cameras.shape!=(count,3,4) or radius<=0:
         raise ValueError("Invalid source geometry")
@@ -18,7 +24,12 @@ def conflicts(k,cameras,masks,views,radius):
     selected[list(views)]=True
     rays=np.argwhere(masks&selected[:,None,None])
     if not len(rays):return rays,np.empty(0,np.int32)
-    padded=maximum_filter(masks,size=(1,3,3),mode="constant")
+    if footprint:
+        basis=cameras[:,:,:3]
+        if not np.allclose(basis@basis.transpose(0,2,1),np.eye(3),atol=.00001):
+            raise ValueError("This bound requires orthonormal cameras")
+    width=5 if footprint else 3
+    padded=maximum_filter(masks,size=(1,width,width),mode="constant")
     verdict=torch.empty(len(rays),dtype=torch.int32,device="cuda")
     k.call("ray_conflict",128*len(rays),1,1,gpu(rays,torch.int32),gpu(cameras),
            gpu(padded,torch.int32),verdict,len(rays),s,radius,count)
