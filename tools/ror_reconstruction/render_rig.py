@@ -15,14 +15,14 @@ sys.path.insert(0,str(Path(__file__).resolve().parent))
 from render_cycle import coordinates, feet, game_camera, set_time
 
 
-def open_rig(binary, fps, base=1):
+def open_rig(binary, fps, base=1, *, corrective=False):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     scene = bpy.context.scene
     scene.render.fps, scene.render.fps_base = fps,base
     bpy.ops.import_scene.gltf(filepath=str(binary),bone_heuristic="BLENDER",disable_bone_shape=True)
     arm, = [o for o in scene.objects if o.type=="ARMATURE"]
     mesh, = [o for o in scene.objects if o.type=="MESH"]
-    if mesh.data.shape_keys or not any(m.type=="ARMATURE" and m.object==arm for m in mesh.modifiers):
+    if bool(mesh.data.shape_keys)!=corrective or not any(m.type=="ARMATURE" and m.object==arm for m in mesh.modifiers):
         raise ValueError("The mesh must be deformed by its armature")
     if "Walk" not in bpy.data.actions:
         raise ValueError("Unexpected armature or missing animation")

@@ -19,6 +19,35 @@ def clean_motion(row):
     return not row["peak_pairs"] and not (row.get("dense") or {}).get("peak",0)
 
 
+def valid_correction(candidate):
+    """Both replays must independently reproduce the same bounded cyclic controls."""
+    data=candidate.get("corrective") or {}
+    dense=candidate.get("dense") or {}
+    count=candidate["samples"]
+    try:
+        last=data["guard"][-1]
+        k=data["knots"]
+        split=data.get("split")
+        if split is not None and (split["samples"]!=count*4 or split["inserted"]<=0 or
+                not 0<=split["maximum_px"]<=split["tolerance"]<=.10):return False
+        if (not 4<=k<=min(count//4,24) or k!=data["options"]["knots"] or
+                data["samples"]!=count*4 or dense["substeps"]!=16 or dense["samples"]!=count*4 or
+                dense["peak"] or candidate["peak_pairs"] or candidate["topology"].get("rest_crossing_pairs",1)
+                or last["contacts"] or last["unsafe"] or not last["area_min"]>=.43 or
+                not .70<=last["edge_min"]<=last["edge_max"]<=1.30 or
+                not 0<=last["acceleration_px"]<=.65 or not 0<=last["support_px"]<=.30 or
+                not 0<=last["maximum_px"]<=data["options"]["maximum"]+.0001<=1.0001 or
+                not 0<=data["replay_px"]<=.008):
+            return False
+        for row,n in [(candidate["replay"],count),(dense["corrective"],count*4)]:
+            if (row["frames"]!=n+1 or row["targets"]!=k or
+                    not 0<=row["position_error_px"]<=.008 or not 0<=row["weight_error"]<=.0002):
+                return False
+    except (TypeError,KeyError,IndexError):
+        return False
+    return True
+
+
 def regressions(accepted,candidate):
     """Compare measured results only when the reference and the checks coincide."""
     if accepted["reference"]!=candidate["reference"] or accepted["samples"]!=candidate["samples"]:
@@ -31,9 +60,17 @@ def regressions(accepted,candidate):
         flags.append("пересечения")
     if candidate.get("dense") and candidate["dense"]["peak"] and not candidate["peak_pairs"]:
         flags.append("пересечения между стандартными отсчётами")
-    if accepted.get("dense") and not accepted["dense"]["peak"] and (
+    if accepted.get("dense") and candidate.get("dense") and accepted["dense"]["substeps"]==candidate["dense"]["substeps"]:
+        if any(candidate["dense"].get(k,0)>accepted["dense"].get(k,0) for k in ("peak","total","hits")):
+            flags.append("больше пересечений при частой проверке")
+    if accepted.get("dense") and (
             not candidate.get("dense") or candidate["dense"]["substeps"]<accepted["dense"]["substeps"]):
         flags.append("не хватает промежуточных проверок")
+    if candidate.get("isolated") and (not clean_motion(candidate) or
+            candidate["topology"].get("rest_crossing_pairs",1)!=0):
+        flags.append("остаточный контакт")
+    if candidate.get("corrective") is not None and not valid_correction(candidate):
+        flags.append("контроль формы шага")
     if accepted.get("oars") or candidate.get("oars"):
         audit=candidate.get("dense") or {}
         row=audit.get("rowing")
@@ -99,7 +136,28 @@ def regressions(accepted,candidate):
     return flags
 
 
-def build(versions,candidates=(),batch=None,snapshot=None):
+def restore_selection(models,prior):
+    """Refresh audits on an archived selection before judging any new candidate."""
+    if prior.get("pending") or not prior.get("variants") or set(models)!=set(prior["variants"]):
+        raise ValueError("Incomplete prior roster")
+    for name,old in prior["variants"].items():
+        by_version={r["version"]:r for r in models[name]}
+        if not old or old[-1].get("regressions") or len(by_version)!=len(models[name]):
+            raise ValueError(f"Bad prior selection for {name}")
+        ordered=[]
+        for item in old:
+            row=by_version.pop(item["version"],None)
+            if (not row or row["name"]!=name or any(
+                    item[k]!=row[k] for k in ("name","reference","after","samples","total_pairs","peak_pairs","topology"))
+                    or ("glb" in item and item["glb"]!=row["glb"])):
+                raise ValueError(f"Different or missing prior model for {name}")
+            row["regressions"]=item["regressions"]
+            ordered.append(row)
+        if by_version:raise ValueError(f"New files inside the archived batch for {name}")
+        models[name]=ordered
+
+
+def build(versions,candidates=(),batch=None,snapshot=None,baseline=None):
     if snapshot is not None and not re.fullmatch(r"[a-z][a-z0-9_]{0,40}",snapshot):
         raise ValueError("Invalid snapshot name")
     label="review" if snapshot is None else "review_"+snapshot
@@ -107,8 +165,17 @@ def build(versions,candidates=(),batch=None,snapshot=None):
     units=select(discover(ASSETS),None,None,None)
     wanted={x.name for x in units}
     models=defaultdict(list)
+    archive=None
+    if baseline is not None:
+        if not re.fullmatch(r"[a-z][a-z0-9_]{0,40}",baseline) or baseline==snapshot:
+            raise ValueError("Invalid or overwritten baseline")
+        archive=json.loads((root/f"review_{baseline}.json").read_bytes())
+        if list(versions)!=archive["versions"] or list(candidates[:len(archive["candidates"])])!=archive["candidates"]:
+            raise ValueError("The original review must be a prefix of this plan")
+        cutoff=len(versions)+len(archive["candidates"])
     if len(set(versions)|set(candidates))!=len(versions)+len(candidates):raise ValueError('Specify each version only once')
-    for version in [*versions,*candidates]:
+    for index,version in enumerate([*versions,*candidates]):
+        if archive and index==cutoff:restore_selection(models,archive)
         if not re.fullmatch(r"[a-z0-9_]+",version):
             raise ValueError(version)
         plan=root/version/"continue.json"
@@ -124,7 +191,7 @@ def build(versions,candidates=(),batch=None,snapshot=None):
                 continue
             def load(path):
                 return json.loads((folder/path).read_bytes()) if (folder/path).is_file() else None
-            data=dict(name=key,version=version,before=r["before"],after=r["after"],
+            data=dict(name=key,version=version,glb=r["hashes"]["walk.glb"],before=r["before"],after=r["after"],
                       samples=r["samples"],peak_pairs=r["max_pairs"],phase=r["peak"],
                       hits=r["hit_samples"],loop=r["loop_error"],topology=r["topology"],
                       keys=r["registration"]["period"]*32,checks=r["checks"],
@@ -156,19 +223,28 @@ def build(versions,candidates=(),batch=None,snapshot=None):
             geometry=load("geometry.json")
             data["dense"]=dense_result(root,r["hashes"]["walk.glb"],geometry["crossing_pairs"],
                                        data["topology"].get("rest_crossing_pairs"))
-            if (dense_queue or data["oars"]) and (not data["dense"] or data["dense"]["substeps"]!=16):
+            data["corrective"]=load("corrective.json")
+            data["isolated"]=load("isolated.json")
+            data["replay"]=geometry.get("corrective")
+            has_shells=any(x.get("substeps")==16 for x in data.get("islands") or [])
+            if (dense_queue or has_shells or data["oars"] or data["isolated"] or data["corrective"] is not None) and (not data["dense"] or data["dense"]["substeps"]!=16):
                 print("Awaiting 16-way audit",folder,flush=True)
                 continue
             data.update(bones=geometry["bones"],controls=(folder/"controls.json").is_file())
             data.update(reference=hashlib.sha256(json.dumps([r["registration"],r["angle"],r["previous_hash"]],
                                     sort_keys=True).encode()).hexdigest(),
                         total_pairs=sum(geometry["crossing_pairs"]),carried=geometry.get("carried"),feature=geometry.get("feature"),rolling=geometry.get("rolling"),regressions=[])
+            if data["corrective"] is not None and not valid_correction(data) and not (version in candidates and models[key]):
+                print("Skipping unchecked corrective surface",folder,flush=True)
+                continue
             if version in candidates and models[key]:
                 data["regressions"]=regressions(models[key][-1],data)
                 if data["regressions"]:
                     models[key].insert(len(models[key])-1,data)
                     continue
             models[key].append(data)
+
+    if archive and cutoff==len(versions)+len(candidates):restore_selection(models,archive)
 
     def issue_score(x):
         return x["after"]["worst"]
@@ -223,6 +299,15 @@ def build(versions,candidates=(),batch=None,snapshot=None):
         if x["dense"]:
             z=x["dense"]
             note+=f' · <a href="{z["path"]}">Проверка между кадрами · {z["hits"]} из {z["samples"]} с пересечениями</a>'
+        if x.get("isolated"):
+            z=x["isolated"]
+            note+=f' · <a href="{base}isolated.json">Контакт на отсчёте {1+z["substep"]} · сдвиг до {z["maximum_px"]:.3f} пикс.</a>'
+        if x.get("corrective") and x["corrective"].get("guard"):
+            z=x["corrective"]
+            last=z["guard"][-1]
+            note+=f' · <a href="{base}corrective.json">Поправки к шагу · {z["knots"]} опорных форм</a>'
+            note+=f' · макс. смещение {last["maximum_px"]:.3f} пикс. · у земли {last["support_px"]:.3f} пикс.'
+            if z.get("split"):note+=f' · добавлено вершин {z["split"]["inserted"]}'
         if x.get("oars") and (x.get("dense") or {}).get("rowing"):
             z=x["dense"]["rowing"]
             note+=f' · <a href="{base}oars.json">Вёсел {z["oars"]} · замеров {z["measurements"]}</a>'
@@ -266,7 +351,7 @@ def build(versions,candidates=(),batch=None,snapshot=None):
     keys_99=sum(z["after"]["keys_99"] for z in current)
     pending=sorted(wanted-set(order))
     stamp=datetime.now().isoformat(" ",timespec="minutes")
-    save(root/f"{label}.json",dict(time=stamp,versions=versions,candidates=candidates,mean=mean,over99=passing,clear=clear,clear_motion=clear_motion,bind_checked=bind_checked,
+    save(root/f"{label}.json",dict(time=stamp,baseline=baseline,versions=versions,candidates=candidates,mean=mean,over99=passing,clear=clear,clear_motion=clear_motion,bind_checked=bind_checked,
                                 dense_checked=dense_checked,dense_clean=dense_clean,
                                 pending=pending,keys=keys,keys_99=keys_99,variants=dict(models)))
     highlight=""
@@ -289,6 +374,11 @@ def build(versions,candidates=(),batch=None,snapshot=None):
                "carrying91":"Носильщики · игровой спрайт и две версии шага",
                "contacts91":"Носильщики · пересечения подола в движении",
                "workers106":"Собиратель и фермеры · ходьба с прежней и уточнённой сеткой",
+               "cargo132":"Шаг · носильщики камня, добычи и золота",
+               "precise141":"Пехотинец с уточнённой сеткой и слон · проверка с восьми сторон",
+               "shells142":"Проверка отделившихся фрагментов · исходник и две модели",
+               "focus135":"Пехотинец и бронированный слон · проверка шага с восьми сторон",
+               "steps115":"Шаг · исходник, скелет, скелет с уточнением формы",
                "rowing105":"Трирема · оригинал и две версии гребка с восьми сторон",
                "surfaces":"Движение и складки · с предыдущей версией",
                "difficult":"Сложные ракурсы · проверка после правок",
@@ -386,6 +476,7 @@ if __name__=="__main__":
     parser.add_argument("versions",nargs="+",help="Earlier versions first")
     parser.add_argument("--candidates",nargs="+",default=[])
     parser.add_argument("--batch")
+    parser.add_argument("--baseline",help="Recheck the signed choices of an earlier review before adding candidates")
     parser.add_argument("--snapshot",help="Save review_NAME.html and its JSON separately from the live queue")
     args=parser.parse_args()
-    build(args.versions,args.candidates,args.batch,args.snapshot)
+    build(args.versions,args.candidates,args.batch,args.snapshot,args.baseline)

@@ -20,6 +20,12 @@ from refine_source import ROOT
 def verified(folder):
     try:
         data=json.loads((folder/"report.json").read_bytes())
+        extra=("correction.npz","corrective.json")
+        if (any(f in data["hashes"] or (folder/f).is_file() for f in extra) or
+                "corrective" in json.loads((folder/"geometry.json").read_bytes())):
+            if (not all(sha(folder/f)==data["hashes"][f] for f in extra) or
+                    "corrective" not in json.loads((folder/"geometry.json").read_bytes())):
+                return False
         return (all(sha(folder/f)==data["hashes"][f] for f in ("walk.glb","compare.mp4","scores.json","geometry.json"))
                 and (folder/"worst.png").is_file() and (folder/"old-worst.png").is_file()
                 and (not (folder/"feature.json").is_file() or (folder/"detail.json").is_file())
@@ -98,7 +104,7 @@ def source_cases(version,cases,roster):
 
 def adaptive_flags(folder,name):
     """Use only the plain surface/limb solver. Dedicated components have their own constraints."""
-    if any((folder/f).is_file() for f in ("basket.json","feature.json","axle.json","wheels.json","oars.json")):
+    if any((folder/f).is_file() for f in ("basket.json","feature.json","axle.json","wheels.json","oars.json","correction.npz","corrective.json")):
         raise ValueError(f"Use the component solver for {name}")
     bones=json.loads((folder/"geometry.json").read_bytes())["bones"]
     flags=["--debris","--mend","--settle"]
@@ -109,7 +115,7 @@ def adaptive_flags(folder,name):
 
 
 def require_plain_surface(folder):
-    if any((folder/f).is_file() for f in ("oars.json","axle.json","feature.json","wheels.json")):
+    if any((folder/f).is_file() for f in ("oars.json","axle.json","feature.json","wheels.json","correction.npz","corrective.json")):
         raise ValueError(f"{folder.name} needs a dedicated component solver")
 
 
@@ -287,6 +293,7 @@ def main():
                         src=folder.parent/v/name
                         if not verified(src) or not (src/"skin.npz").is_file():
                             raise RuntimeError(f"Incomplete source {v}/{name}")
+                        if (src/"correction.npz").is_file():raise RuntimeError("Resume from the original rig in parent.json")
                         if args.adaptive:adaptive_flags(src,name)
                         if args.crease:require_plain_surface(src)
                         if (src/"oars.json").is_file():raise RuntimeError("Use refine_rowing.py for a rowing rig")

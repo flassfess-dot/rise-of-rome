@@ -22,8 +22,10 @@ def playback(path):
     if (f.min() < 0 or f.max() >= len(v) or len(uv) != len(v) or rgb.shape[0] != rgb.shape[1]
             or len(rgb) < 2 or not np.isfinite(uv).all() or not np.allclose(w.sum(1), 1)):
         raise ValueError("Invalid vertex indices, UVs, weights or atlas")
+    from refine_correct_glb import animated_input
+    inputs=animated_input(tree,data,v,len(rot))
     xyz = np.stack([(w[:, :, None]*(np.einsum("vkij,vj->vki", r[ids], v)+t[ids])).sum(1)
-                    for r, t in zip(rot, pos)])
+                    for v, r, t in zip(inputs, rot, pos)])
     if not np.isfinite(xyz).all():
         raise ValueError("Invalid poses")
     a, b = np.concatenate((f[:, :2], f[:, 1:], f[:, ::2])).T

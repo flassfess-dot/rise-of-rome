@@ -91,14 +91,23 @@ def debris(record,frames):
             record["supported_views"]<=.012*frames)
 
 
-def prune_crossings(seq,angle,mesh,skin):
+def prune_crossings(seq,angle,mesh,skin,*,dense=False):
     from refine_fair import Replay
     from refine_rolling import pieces
     if any(n.startswith(("Wheel.","Basket","Detail.")) for n in skin.names):
         raise ValueError("Check protected components separately")
     parts=pieces(mesh)[1:]
     if not parts:return mesh,skin,[]
-    pairs=Replay(mesh,skin).collisions()
+    if dense:
+        from refine_subframe import affine
+        from refine_contact import detect
+        field=affine(skin,16)
+        v=gpu(mesh.vertices)
+        xyz=(field[...,:3]@v[None,:,:,None])[...,0]+field[...,3]
+        pairs=detect(Kernels(),torch.cat([xyz,v[None]]).contiguous(),gpu(mesh.faces,torch.int32)).cpu().numpy()
+        del field,xyz
+    else:
+        pairs=Replay(mesh,skin).collisions()
     tri=mesh.faces[pairs[:,1:],0]
     parts=[a for a in parts if len(a)<=36 and np.linalg.norm(np.ptp(mesh.vertices[a],axis=0))<=22.
            and np.isin(tri,a).any()]
@@ -107,6 +116,7 @@ def prune_crossings(seq,angle,mesh,skin):
     for part,record in zip(parts,report):
         record.update(crossings=int(np.isin(tri,part).any(1).sum()),
                       diameter=float(np.linalg.norm(np.ptp(mesh.vertices[part],axis=0))))
+        if dense:record["substeps"]=16
         record["removed"]=debris(record,seq.period*32)
         if record["removed"]:remove.append(part)
     return *subset(mesh,skin,remove),report

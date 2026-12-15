@@ -57,6 +57,7 @@ extern "C" __global__ void contour(const P* uv,const int* edges,const float* cam
     float nx=copysignf(1.f,first)*e.y/len,ny=-copysignf(1.f,first)*e.x/len;
     int samples=min(128,(int)ceilf(len*1.35f));
     float l=0.f,r=0.f;
+    float refine=fminf(1.f,fmaxf(0.f,fine-3.f));
     float robust=fminf(1.f,fmaxf(0.f,fine-2.f));
     float sharpen=fminf(1.f,fmaxf(0.f,fine-1.f));
     fine=fminf(1.f,fine);
@@ -73,7 +74,7 @@ extern "C" __global__ void contour(const P* uv,const int* edges,const float* cam
         const float* q=sdf+y*s+x;
         float delta=((1-h)*q[0]+h*q[1])*(1-v)+v*((1-h)*q[s]+h*q[s+1]);
         float weight=fmaxf(-limit,fminf(limit,delta))*len/samples;
-        weight*=(1.f-.86f*fine)*(1.f-.90f*sharpen);
+        weight*=(1.f-.86f*fine)*(1.f-.90f*sharpen)*(1.f-refine);
         l+=weight*(1-t);r+=weight*t;
     }
     // A resampled distance field rounds off sharp corners. Once the gross
@@ -93,7 +94,7 @@ extern "C" __global__ void contour(const P* uv,const int* edges,const float* cam
             int id=y*s+x;
             bool target=sdf[id]<0.f;
             bool visible=zbuf[id]!=0;
-            float margin=.065f-.05f*sharpen-.012f*robust;
+            float margin=.065f-.05f*sharpen-.012f*robust-.002f*refine;
             if(visible==target && fabsf(m)>margin)continue;
             float t=fmaxf(0.f,fminf(1.f,along/len));
             P p=a+e*t;
@@ -120,6 +121,13 @@ extern "C" __global__ void contour(const P* uv,const int* edges,const float* cam
                 float scale=.115f-.085f*robust;
                 float nearby=2.f*scale/(scale+fabsf(m));
                 push*=1.f+robust*(nearby-1.f);
+            }
+            if(refine>0.f){
+                // Focus the last step on near-centre crossings. The broad
+                // distance term must not dislodge already correct samples.
+                float radius=.14f-.125f*refine;
+                float z=m/radius;
+                push*=(1.f-refine)+refine*1.7f/(1.f+z*z);
             }
             l+=push*(1-t);r+=push*t;
         }

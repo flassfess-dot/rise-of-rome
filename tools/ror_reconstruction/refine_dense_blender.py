@@ -12,7 +12,11 @@ from audit_mesh import topology,intersecting_pairs
 
 
 def sample(src,n,ms,steps,cache):
-    scene,mesh,arm=open_rig(src/"walk.glb",1000)
+    corrective=(src/"correction.npz").is_file()
+    scene,mesh,arm=open_rig(src/"walk.glb",1000,corrective=corrective)
+    if corrective:
+        from refine_correct_glb import ReplayCheck
+        replay=ReplayCheck(src,mesh,coordinates(mesh),n,steps)
     mesh.data.calc_loop_triangles()
     faces=np.array([tuple(t.vertices) for t in mesh.data.loop_triangles],dtype=np.int32)
     loops=np.array([tuple(t.loops) for t in mesh.data.loop_triangles],dtype=np.int32)
@@ -37,6 +41,7 @@ def sample(src,n,ms,steps,cache):
         set_time(scene,k*ms/steps)
         p=coordinates(mesh.evaluated_get(deps))
         if not np.isfinite(p).all():raise ValueError("Nonfinite mesh")
+        if corrective:replay.sample(k,p)
         if k==n*steps:
             error=float(np.linalg.norm(p-points[0],axis=1).max())
             if error>1.e-5:raise ValueError("Animation does not loop")
@@ -48,6 +53,7 @@ def sample(src,n,ms,steps,cache):
             points.append(p.astype(np.float32))
             contacts.append(np.unique(np.r_[a,b]))
     extra={"rowing":json.dumps(rowing.result())} if rowing is not None else {}
+    if corrective:extra["corrective"]=json.dumps(replay.result())
     np.savez(cache,**extra,points=points,faces=faces,uv=uv,contacts=np.concatenate(contacts),
              bounds=np.cumsum([0]+list(map(len,contacts))),counts=counts,rest=base,error=error)
 

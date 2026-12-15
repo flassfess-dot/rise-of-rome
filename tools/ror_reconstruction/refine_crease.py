@@ -104,14 +104,15 @@ def surface(seq,angle,mesh,skin,steps,tick):
     return out,history
 
 
-def trial(unit,version,parent,steps,queue=False):
+def trial(unit,version,parent,steps,queue=False,isolated=False,debris=False):
     start=time.monotonic()
     name=unit.name
     def tick(v):print(name,round(time.monotonic()-start,1),v,flush=True)
     src=output_folder(parent,name)
     dest=output_folder(version,name)
     if src==dest or (dest.exists() and not queue) or (dest/"report.json").is_file():raise FileExistsError(dest)
-    if not verified(src) or steps<=0:raise ValueError("Invalid input or iteration count")
+    if isolated and debris:raise ValueError("Use only one contact mode")
+    if not verified(src) or (not isolated and not debris and steps<=0):raise ValueError("Invalid input or iteration count")
     require_plain_surface(src)
     report=json.loads((src/"report.json").read_bytes())
     seq=PixelCentre(unit)
@@ -123,21 +124,40 @@ def trial(unit,version,parent,steps,queue=False):
     original=load_surface(src,scale)
     skin=Skin.load(src/"skin.npz")
     validate_parent(src,original,skin,scale)
-    updated,history=surface(seq,angle,original,skin,steps,tick)
-    torch.cuda.empty_cache()
-    from refine_subframe import repair
-    updated,contacts=repair(updated,skin,tick,iterations=145,include_rest=True,substeps=16)
+    if debris:
+        if queue or (src/"basket.json").is_file():raise ValueError("Requires an independent plain surface")
+        from refine_islands import prune_crossings
+        from refine_subdivide import write_split
+        updated,skin,fragments=prune_crossings(seq,angle,original,skin,dense=True)
+        if not any(item["removed"] for item in fragments):raise ValueError("No unsupported detached pieces")
+        tick(("shells",fragments))
+        history=[]
+        steps=0
+    elif isolated:
+        if queue or (src/"basket.json").is_file():raise ValueError("Requires an independent plain surface")
+        from refine_isolated import separate
+        updated,info=separate(original,skin,tick)
+        history=[]
+        steps=0
+    else:
+        updated,history=surface(seq,angle,original,skin,steps,tick)
+        torch.cuda.empty_cache()
+        from refine_subframe import repair
+        updated,contacts=repair(updated,skin,tick,iterations=145,include_rest=True,substeps=16)
     torch.cuda.empty_cache()
     dest.mkdir(parents=True,exist_ok=queue)
     for meta in ("basket.json","islands.json"):
         if (src/meta).is_file():shutil.copyfile(src/meta,dest/meta)
     save(dest/"parent.json",dict(version=parent,hash=report["hashes"]["walk.glb"],steps=steps))
     save(dest/"history.json",history)
-    save(dest/"contacts.json",contacts)
+    if debris:save(dest/"islands.json",fragments)
+    elif isolated:save(dest/"isolated.json",info)
+    else:save(dest/"contacts.json",contacts)
     np.savez(dest/"surface.npz",v=updated.vertices,f=updated.faces)
     skin.save(dest/"skin.npz")
     base=dest/"unpainted.glb"
-    write_rest(src/"walk.glb",base,scale,original,updated)
+    if debris:write_split(src/"walk.glb",base,scale,updated,skin,None)
+    else:write_rest(src/"walk.glb",base,scale,original,updated)
     tick("Retaining UVs and refining the shared texture")
     rays,raw=samples(seq,angle,base,rows=seq.period,cap=12_000_000)
     tex=refine(raw,rays,passes=18,diffusion=.08,anchor=.08)
@@ -153,6 +173,8 @@ if __name__=="__main__":
     parser=argparse.ArgumentParser()
     parser.add_argument("--version",required=True)
     parser.add_argument("--steps",type=int,default=120)
+    parser.add_argument("--dense-debris",action="store_true",help="Reassess detached pieces between keys with source visibility checks")
+    parser.add_argument("--isolated",action="store_true",help="Resolve one remaining triangle pair at 16 samples per key")
     parser.add_argument("--queue",action="store_true",help=argparse.SUPPRESS)
     parser.add_argument("cases",nargs="+",help="version/name")
     args=parser.parse_args()
@@ -164,4 +186,4 @@ if __name__=="__main__":
     units=discover(ASSETS)
     for case in args.cases:
         parent,key=case.split("/")
-        trial(units[key],args.version,parent,args.steps,args.queue)
+        trial(units[key],args.version,parent,args.steps,args.queue,args.isolated,args.dense_debris)

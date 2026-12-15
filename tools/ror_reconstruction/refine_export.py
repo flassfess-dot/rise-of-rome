@@ -149,6 +149,9 @@ def assess(unit,seq,lib,ang,pose,skin,prev,dest,tick,samples,paint):
                 hit_samples=int(np.count_nonzero(hits)),samples=len(hits),peak=peak,video=video,
                 previous_hash=sha(prev/"walk.glb"),
                 hashes={p:sha(dest/p) for p in ["walk.glb","compare.mp4","scores.json","geometry.json"]})
+    if "corrective" in geo:
+        for path in ("correction.npz","corrective.json"):
+            report["hashes"][path]=sha(dest/path)
     save(dest/"report.json",report)
     tick({k:report[k] for k in ("before","after","max_pairs","loop_error")})
     return report

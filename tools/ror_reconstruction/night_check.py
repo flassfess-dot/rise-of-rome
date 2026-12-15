@@ -13,7 +13,11 @@ from render_rig import open_rig
 
 
 def inspect(folder, n, dt, steps):
-    scene, mesh, arm = open_rig(folder/"walk.glb", 1000)
+    corrective=(folder/"correction.npz").is_file()
+    scene, mesh, arm = open_rig(folder/"walk.glb", 1000,corrective=corrective)
+    if corrective:
+        from refine_correct_glb import ReplayCheck
+        replay=ReplayCheck(folder,mesh,coordinates(mesh),n,steps)
     mesh.data.calc_loop_triangles()
     faces = np.array([tuple(t.vertices) for t in mesh.data.loop_triangles], dtype=np.int32)
     welded, topo = topology(mesh, faces)
@@ -35,6 +39,7 @@ def inspect(folder, n, dt, steps):
         if not np.isfinite(pts).all():
             raise ValueError("Invalid vertex coordinates")
         if rolling is not None:rolling.sample(pts)
+        if corrective:replay.sample(k,pts)
         if not k:
             first = pts.copy()
         if k == n*steps:
@@ -46,6 +51,7 @@ def inspect(folder, n, dt, steps):
         if item is not None:item.sample(pts,faces,a,b)
     report = dict(topology=topo, bones=len(arm.data.bones), substeps=steps,
                   loop_error_m=loop, crossing_pairs=hits)
+    if corrective:report["corrective"]=replay.result()
     if item is not None:report["feature" if feature else "carried"]=item.result()
     if rolling is not None:report["rolling"]=rolling.result()
     (folder/"geometry.json").write_text(json.dumps(report, indent=2), encoding="utf-8")

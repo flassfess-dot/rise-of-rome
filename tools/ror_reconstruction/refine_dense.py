@@ -70,6 +70,8 @@ def inspect(case,unit,steps):
         record=dict(case=case,glb=digest,period=period,substeps=steps,rest=int(data["rest"]),
                     hits=int(np.count_nonzero(counts)),total=int(counts.sum()),peak=int(counts.max()),
                     loop_m=float(data["error"]),samples=len(counts),cache_hash=sha(file))
+        if (src/"correction.npz").is_file():
+            record["corrective"]=json.loads(str(data["corrective"]))
         if (src/"oars.json").is_file():
             record["rowing"]=json.loads(str(data["rowing"]))
     print(record,flush=True)

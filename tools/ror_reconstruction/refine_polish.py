@@ -32,6 +32,7 @@ def load_surface(src,scale):
 
 
 def validate_parent(src,mesh,skin,scale):
+    if (src/"correction.npz").is_file():raise ValueError("This solver requires the original rig in parent.json")
     from night_review import playback
     from rig_gltf import read_mesh
     from scipy.spatial import cKDTree

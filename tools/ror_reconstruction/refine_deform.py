@@ -1,0 +1,151 @@
+"""Fit and independently audit light 3D corrective shapes on a single skinned model."""
+import argparse
+import json
+import os
+import time
+
+import numpy as np
+from scipy.spatial import cKDTree
+import torch
+
+from night_hull import native
+from night_review import playback
+from night_worker import save,sha,throttle
+from refine_color import refine,replace_atlas,samples
+from refine_correct import solve,schedule
+from refine_correct_glb import write_shapes
+from refine_dense import inspect,result as dense_result
+from refine_export import assess
+from refine_fit import Skin
+from refine_guard_correct import guard
+from refine_polish import load_surface,validate_parent
+from refine_shape import previous
+from refine_source import PixelCentre,ASSETS,ROOT,discover,output_folder
+from refine_suite import verified,require_plain_surface
+from rig_gltf import read_mesh
+
+
+def replay_error(path,mesh,scale,points):
+    dist,ids=cKDTree(mesh.vertices).query(read_mesh(path)[0]/scale)
+    if dist.max()>.0004 or len(np.unique(ids))!=len(mesh.vertices):raise ValueError("Vertex mismatch")
+    actual=playback(path)[0]/scale
+    expected=points[:,ids]
+    if actual.shape!=expected.shape:raise ValueError("Inconsistent vertex count")
+    return float(np.linalg.norm(actual-expected,axis=2).max())
+
+
+def source(src,unit):
+    if not verified(src):raise ValueError("Invalid input")
+    require_plain_surface(src)
+    if (src/"basket.json").is_file():raise ValueError("Needs a rigid carried-object constraint")
+    rec=json.loads((src/"report.json").read_bytes())
+    geo=json.loads((src/"geometry.json").read_bytes())
+    seq=PixelCentre(unit)
+    prev,_=previous(unit)
+    if (rec["name"]!=unit.name or json.loads(json.dumps(seq.manifest()))!=rec["registration"]
+            or sha(prev/"walk.glb")!=rec["previous_hash"]):raise ValueError("References changed")
+    dense=dense_result(ROOT/"experiments",rec["hashes"]["walk.glb"],geo["crossing_pairs"],0)
+    if not dense or dense["substeps"]!=16 or dense["peak"]:raise ValueError("Requires a clean 16-way audit")
+    return rec,seq,prev
+
+
+def trial(unit,version,parent,options,split=None):
+    start=time.monotonic()
+    name=unit.name
+    def tick(v):print(name,round(time.monotonic()-start,1),v,flush=True)
+    src=output_folder(parent,name)
+    dest=output_folder(version,name)
+    if dest.exists():raise FileExistsError(dest)
+    report,seq,prev=source(src,unit)
+    scale=seq.orbit.meters_per_pixel
+    angle=report["angle"]
+    mesh=load_surface(src,scale)
+    skin=Skin.load(src/"skin.npz")
+    validate_parent(src,mesh,skin,scale)
+    split_info=None
+    levels=[]
+    if split:
+        from refine_subdivide import subdivide,write_split
+        stages=[]
+        for settings in split:
+            mesh,skin,edges,report_split=subdivide(mesh,skin,tick,**settings)
+            levels.append((mesh,skin,edges))
+            stages.append(report_split)
+            torch.cuda.empty_cache()
+        split_info=dict(stages=stages,original=stages[0]["original"],samples=seq.period*16,
+                        inserted=sum(r["inserted"] for r in stages),
+                        maximum_px=sum(r["maximum_px"] for r in stages),tolerance=sum(r["tolerance"] for r in stages))
+    tick(("corrective",parent,options))
+    shapes,history,best=solve(seq,angle,mesh,skin,tick,**options)
+    shapes,points,bounds=guard(mesh,skin,shapes,tick,gradual=bool(split_info))
+    weights=schedule(seq.period,len(shapes))
+    torch.cuda.empty_cache()
+    dest.mkdir(parents=True)
+    ref=dict(version=parent,hash=report["hashes"]["walk.glb"])
+    save(dest/"parent.json",ref)
+    save(dest/"history.json",history)
+    np.savez(dest/"surface.npz",v=mesh.vertices,f=mesh.faces)
+    skin.save(dest/"skin.npz")
+    np.savez(dest/"correction.npz",points=points,base=mesh.vertices,scale=scale,weights=weights,shape=shapes)
+    base=dest/"unpainted.glb"
+    original=src/"walk.glb"
+    if split_info:
+        for index,(surface,rig,edges) in enumerate(levels):
+            folder=dest/f"refined_{index}"
+            folder.mkdir()
+            write_split(original,folder/"walk.glb",scale,surface,rig,edges)
+            validate_parent(folder,surface,rig,scale)
+            original=folder/"walk.glb"
+    write_shapes(original,base,scale,mesh,shapes,weights)
+    tick("Retaining UVs and refining the shared texture")
+    rays,raw=samples(seq,angle,base,rows=seq.period,cap=12_000_000)
+    tex=refine(raw,rays,passes=18,diffusion=.08,anchor=.08)
+    replace_atlas(base,dest/"walk.glb",tex)
+    del rays
+    torch.cuda.empty_cache()
+    error=replay_error(dest/"walk.glb",mesh,scale,points)
+    if not error<=.008:raise ValueError(f"Incorrect replay at keys: {error}")
+    save(dest/"corrective.json",dict(parent=ref,options=options,selected_step=best,
+         knots=len(shapes),samples=seq.period*16,guard=bounds,split=split_info,replay_px=error,
+         mean_px=float(np.linalg.norm(shapes,axis=-1).mean())))
+    assess(unit,seq,native(ROOT),angle,report["bind"],skin,prev,dest,tick,4,True)
+    inspect(version+"/"+name,unit,16)
+
+
+def main():
+    parser=argparse.ArgumentParser()
+    parser.add_argument("--version",required=True)
+    parser.add_argument("--subdivide",type=float,metavar="LENGTH",help="Split stable edges at least this long in source pixels")
+    parser.add_argument("--tolerance",type=float,default=.065,help="Maximum midpoint drift in source pixels")
+    parser.add_argument("--second",type=float,nargs=2,metavar=("LENGTH","TOLERANCE"),help="Optional second edge pass")
+    parser.add_argument("--strict",action="store_true",help="Regularize strain near the hard limit during optimization")
+    parser.add_argument("--steps",type=int,default=520)
+    parser.add_argument("--knots",type=int,choices=range(4,25),default=16)
+    parser.add_argument("--weight",type=float,default=.13)
+    parser.add_argument("--focus",type=float,default=1.25)
+    parser.add_argument("--maximum",type=float,default=.75)
+    parser.add_argument("--rate",type=float,default=.004)
+    parser.add_argument("cases",nargs="+",help="version/name")
+    args=parser.parse_args()
+    if not (.24<=args.maximum<=1 and 0<args.rate<=.02 and args.weight>0 and args.focus>=0):
+        parser.error("Invalid solver parameters")
+    device=os.environ.get("CUDA_VISIBLE_DEVICES")
+    throttle(2)
+    if device is None:os.environ.pop("CUDA_VISIBLE_DEVICES",None)
+    else:os.environ["CUDA_VISIBLE_DEVICES"]=device
+    torch.set_num_threads(1)
+    units=discover(ASSETS)
+    options={k:v for k,v in vars(args).items() if k not in ("version","cases","subdivide","tolerance","second")}
+    split=[] if args.subdivide is None else [dict(length=args.subdivide,tolerance=args.tolerance)]
+    if args.second:
+        if not split or args.tolerance+args.second[1]>.10:
+            parser.error("Two splits require --subdivide with combined tolerance at most 0.1 pixel")
+        split.append(dict(length=args.second[0],tolerance=args.second[1]))
+    for case in args.cases:
+        parent,key=case.split("/")
+        trial(units[key],args.version,parent,options,split)
+        torch.cuda.empty_cache()
+
+
+if __name__=="__main__":
+    main()
