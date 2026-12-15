@@ -57,7 +57,7 @@ def update_shapes(src,dest,mesh,scale,initial,shapes):
     save_glb(tree,binary,dest)
 
 
-def run(unit,parent,version,steps,cap,queue=False):
+def run(unit,parent,version,steps,cap,queue=False,retry=None):
     start=time.monotonic()
     name=unit.name
     def tick(item):print(name,round(time.monotonic()-start,1),item,flush=True)
@@ -106,7 +106,12 @@ def run(unit,parent,version,steps,cap,queue=False):
     def record(row):
         history.append(list(row))
         tick(row)
-    trial=relax(seq,mesh,skin,sh,meta["options"]["maximum"],record,steps,cap,locked=locked)
+    if retry is not None:
+        if plan or queue:raise ValueError("Local retry expects a single plain surface")
+        from refine_recover import recover
+        trial,repair=recover(seq,mesh,skin,sh,weights,src,digest,output_folder(retry,name),(steps,cap),tick)
+    else:
+        trial=relax(seq,mesh,skin,sh,meta["options"]["maximum"],record,steps,cap,locked=locked)
     torch.cuda.empty_cache()
     k=Kernels()
     contact=(meta.get("interval") or meta.get("coverage") or {}).get("times",[])
@@ -157,6 +162,7 @@ def run(unit,parent,version,steps,cap,queue=False):
     save(dest/"history.json",history)
     fit=dict(steps=steps,cap=cap,maximum_px=deviation,samples=seq.period*128,local=len(t),source=digest,
              output=sha(dest/"walk.glb"),views=32,period=seq.period,times=contact)
+    if retry is not None:fit["recovery"]=repair
     extra={}
     if plan:
         from refine_attachment import audit
@@ -184,6 +190,7 @@ if __name__=="__main__":
     parser.add_argument("case")
     parser.add_argument("--version",required=True)
     parser.add_argument("--queue",action="store_true",help=argparse.SUPPRESS)
+    parser.add_argument("--retry",help="Restore local controls from this proposal's parent in degraded projections")
     parser.add_argument("--steps",type=int,default=248)
     parser.add_argument("--cap",type=float,default=.235)
     args=parser.parse_args()
@@ -194,4 +201,4 @@ if __name__=="__main__":
     if device is None:os.environ.pop("CUDA_VISIBLE_DEVICES",None)
     else:os.environ["CUDA_VISIBLE_DEVICES"]=device
     torch.set_num_threads(1)
-    run(discover(ASSETS)[name],version,args.version,args.steps,args.cap,args.queue)
+    run(discover(ASSETS)[name],version,args.version,args.steps,args.cap,args.queue,args.retry)

@@ -29,11 +29,13 @@ def verified(folder):
         if (folder/"corrective.json").is_file():
             metadata=json.loads((folder/"corrective.json").read_bytes())
             if not isinstance(metadata,dict):return False
-            if ("openings" in metadata)!=(folder/"openings.npz").is_file():return False
-            if "openings" in metadata:
-                info=metadata["openings"]
-                if (info["output"]!=data["hashes"]["walk.glb"] or
-                        sha(folder/"openings.npz")!=info["remap"]):return False
+            for key in ("openings","standing"):
+                path=folder/(key+".npz")
+                if (key in metadata)!=path.is_file():return False
+                if key in metadata:
+                    info=metadata[key]
+                    if (info["output"]!=data["hashes"]["walk.glb"] or
+                            sha(path)!=info["remap"]):return False
         return (all(sha(folder/f)==data["hashes"][f] for f in ("walk.glb","compare.mp4","scores.json","geometry.json"))
                 and (folder/"worst.png").is_file() and (folder/"old-worst.png").is_file()
                 and (not (folder/"feature.json").is_file() or (folder/"detail.json").is_file())

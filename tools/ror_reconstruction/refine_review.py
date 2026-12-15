@@ -378,6 +378,17 @@ def valid_coverage(candidate):
         n=candidate["samples"]//4
         contact=fit["times"]
         times={(t*8+i)%(1024*n) for t in contact for i in range(-108,109)}
+        if "recovery" in fit:
+            row=fit["recovery"]
+            keys=row["decline"]
+            log=row["steps"]
+            if ("attachment" in data or not keys or not log
+                    or not re.fullmatch(r"[a-z0-9_]+",row["version"])
+                    or not re.fullmatch(r"[a-f0-9]{64}",row["glb"])
+                    or row["glb"] in (fit["source"],fit["output"])
+                    or any(not 0<=d<32 or not 0<=p<n for d,p in keys)
+                    or any(not step["controls"]>0 or not step["keys"] for step in log)
+                    or not set(map(tuple,keys))<=set(map(tuple,log[0]["keys"]))):return False
         if "attachment" in data:
             item=data["attachment"]
             if not (fit["fixed"]==item["locked"] and valid_attachment(candidate)):return False
@@ -448,11 +459,36 @@ def valid_openings(candidate):
         return False
 
 
+def valid_standing(candidate):
+    """A standing driver must survive as a distinct, closed part on the same wheel tracks."""
+    meta=candidate.get("corrective") or {}
+    if "standing" not in meta:return True
+    try:
+        row=meta["standing"]
+        top=candidate["topology"]
+        fixed=meta["attachment"]
+        return (candidate["name"]=="chariot_archer" and row["period"]==45 and row["views"]==32
+                and row["samples"]==45*128 and row["contacts"]==0 and candidate["samples"]==45*4
+                and row["source"]==meta["parent"]["hash"]==fixed["source"]
+                and row["output"]==candidate["glb"]==fixed["output"] and row["source"]!=row["output"]
+                and fixed["locked"]==row["fixed"] and fixed["kind"]=="axle"
+                and bool(re.fullmatch(r"[a-f0-9]{64}",row["remap"]))
+                and row["components"]==len(top["component_vertices"]) and row["driver"] in top["component_vertices"]
+                and row["vertices"]==top["vertices_after_weld"] and row["faces"]==top["faces"]
+                and 0<row["driver_faces"]<row["faces"] and 0<row["preserved"]<row["original_faces"]
+                and 0.<row["gap_px"]<.3 and 0<row["sole"]<row["driver"] and 0<row["floor"]<row["vertices"]
+                and 0<=row["station"]<candidate["bones"]
+                and not any(k in meta for k in ("openings","interval","coverage","surface_patch","stride","retained")))
+    except (TypeError,KeyError,ValueError,IndexError):
+        return False
+
+
 def valid_correction(candidate):
     """Both replays must independently reproduce the same bounded cyclic controls."""
     data=candidate.get("corrective") or {}
     dense=candidate.get("dense") or {}
     count=candidate["samples"]
+    if not valid_standing(candidate):return False
     if not valid_interval(candidate) or not valid_coverage(candidate) or not valid_openings(candidate):return False
     if not valid_surface_patch(candidate) or not valid_stride(candidate) or not valid_attachment(candidate):return False
     try:
@@ -550,6 +586,12 @@ def regressions(accepted,candidate):
     if patch and (not isinstance(patch,dict) or patch.get("source")!=accepted.get("glb")):
         flags.append("другая исходная поверхность")
     item=(candidate.get("corrective") or {}).get("attachment")
+    occupant=(candidate.get("corrective") or {}).get("standing")
+    if (accepted.get("corrective") or {}).get("standing") and not occupant:
+        flags.append("пропало подтверждение раздельного возницы")
+    if occupant and (not isinstance(occupant,dict) or occupant.get("original_faces")!=accepted["topology"].get("faces")
+            or occupant.get("original_vertices")!=accepted["topology"].get("vertices_after_weld")):
+        flags.append("другая исходная сетка кузова")
     gap=(candidate.get("corrective") or {}).get("openings")
     if gap and (not isinstance(gap,dict) or gap.get("original_faces")!=accepted["topology"].get("faces")
                 or gap.get("original_vertices")!=accepted["topology"].get("vertices_after_weld")
@@ -995,7 +1037,8 @@ def build(versions,candidates=(),batch=None,snapshot=None,baseline=None,motion=F
         film=manifest.with_suffix(".mp4")
         reel=json.loads(manifest.read_bytes())
         if not film.is_file() or sha(film)!=reel["sha256"]:continue
-        title={"guarded503":"Колесница с лучником, гоплит и шахтёр · исходник и два экспорта с восьми сторон",
+        title={"portals536":"Проёмы колесницы, газель и охотник с добычей · восемь направлений, спрайт и два экспорта",
+               "guarded503":"Колесница с лучником, гоплит и шахтёр · исходник и два экспорта с восьми сторон",
                "support495":"Слон, дровосек и носильщик камня · подгонка контура дровосека по 32 ракурсам",
                "intervals480":"Слон, дровосек и носильщик камня · восемь направлений, спрайт и два экспорта",
                "folds465":"Носильщики, собиратель и пехотинец · восемь направлений, спрайт и два экспорта",
@@ -1023,7 +1066,7 @@ def build(versions,candidates=(),batch=None,snapshot=None,baseline=None,motion=F
                "surfaces":"Движение и складки · с предыдущей версией",
                "difficult":"Сложные ракурсы · проверка после правок",
                "wheels":"Колесницы · с предыдущей версией"}.get(manifest.stem[5:],manifest.stem[5:])
-        if manifest.stem in ("reel_sweep375","reel_rims416","reel_team421","reel_folds465","reel_intervals480","reel_support495","reel_guarded503"):
+        if manifest.stem in ("reel_sweep375","reel_rims416","reel_team421","reel_folds465","reel_intervals480","reel_support495","reel_guarded503","reel_portals536"):
             markers=[]
             seen=set()
             for item in reel["chapters"]:

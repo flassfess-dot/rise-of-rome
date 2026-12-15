@@ -1,0 +1,94 @@
+"""Cross-check the separately switchable Blender objects and their standing clearance."""
+from pathlib import Path
+import json
+import sys
+import bpy
+import numpy as np
+from mathutils.bvhtree import BVHTree
+from mathutils.kdtree import KDTree
+
+sys.path.insert(0,str(Path(__file__).resolve().parent))
+from render_cycle import coordinates,set_time
+from audit_mesh import intersecting_pairs
+
+
+def check(src,dest,ms):
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scene=bpy.context.scene
+    scene.render.fps=1000
+    scene.render.fps_base=1.
+    bpy.ops.import_scene.gltf(filepath=str(dest/"assembly.glb"),bone_heuristic="BLENDER",disable_bone_shape=True)
+    arm,=[o for o in scene.objects if o.type=="ARMATURE"]
+    meshes={o.name:o for o in scene.objects if o.type=="MESH"}
+    parts=json.loads((dest/"parts.json").read_bytes())["parts"]
+    if set(meshes)!={r["name"] for r in parts}:raise ValueError(str(list(meshes)))
+    with np.load(src/"correction.npz") as pack:
+        scale=float(pack["scale"])
+        v=pack["base"]*scale
+        poses=pack["points"]*scale
+    with np.load(src/"standing.npz") as pack:
+        inside=pack["inside"]
+        sole=pack["sole"]
+        floor=pack["floor"]
+    labels=np.load(dest/"groups.npz")["group"]
+    nearest=KDTree(len(v))
+    for i,pt in enumerate(v):nearest.insert(pt,i)
+    nearest.balance()
+    objects=[]
+    faces=[]
+    mapping=[]
+    offset=0
+    for j,item in enumerate(parts):
+        obj=meshes[item["name"]]
+        if (not obj.data.shape_keys or not any(m.type=="ARMATURE" and m.object==arm for m in obj.modifiers)
+                or len(obj.data.polygons)!=item["faces"]):raise ValueError(obj.name)
+        xy=coordinates(obj)
+        ids=[nearest.find(p) for p in xy]
+        if max(x[2] for x in ids)>.00001:raise ValueError("Rest mapping")
+        lookup=np.array([i for _,i,_ in ids])
+        if not (labels[lookup]==j).all():raise ValueError("Cross part binding")
+        tri=np.array([tuple(t.vertices) for t in obj.data.polygons],dtype=np.int32)
+        mapping.append(lookup)
+        faces.append(tri+offset)
+        objects.append(obj)
+        offset+=len(lookup)
+    lookup=np.concatenate(mapping)
+    if len(np.unique(lookup))!=len(v):raise ValueError("Missing surface")
+    merged=np.vstack(faces)
+    welded=lookup[merged]
+    graph=bpy.context.evaluated_depsgraph_get()
+    belly=inside&(v[:,2]/scale>=116.)&(v[:,2]/scale<=145.)&(v[:,1]/scale<31.)
+    indices=np.flatnonzero(belly[lookup])
+    output=[]
+    _,select=np.unique(lookup,return_index=True)
+    for i in range(len(poses)+1):
+        set_time(scene,i*ms)
+        pts=np.vstack([coordinates(o.evaluated_get(graph)) for o in objects])
+        target=poses[i%len(poses)]
+        deviation=np.linalg.norm(pts-target[lookup],axis=1).max()/scale
+        if deviation>=.008:raise ValueError(f"Different phase {i}: {deviation}")
+        hits,_=intersecting_pairs(pts,merged,welded,1.e-6)
+        cart=BVHTree.FromPolygons(pts,faces[0],all_triangles=True)
+        distances=[cart.find_nearest(pts[k])[3] for k in indices]
+        p=pts[select]
+        deck=p[floor]
+        center=deck.mean(0)
+        axis=np.linalg.svd(deck-center,full_matrices=False)[-1][-1]
+        axis*=np.sign(axis[2])
+        gap=(p[sole]-center)@axis
+        output.append(dict(phase=i,max_error_px=float(deviation),crossings=len(hits),
+                     gap_min_mm=float(gap.min()*1000),gap_max_mm=float(gap.max()*1000),
+                     waist_vertices_min_mm=float(min(distances)*1000)))
+    if any(s["crossings"] or not 1.94<s["gap_min_mm"]<=s["gap_max_mm"]<2.02 for s in output):
+        raise ValueError(f"Assembly motion {output[:2]}")
+    report=dict(joints=len(arm.data.bones),nodes=list(meshes),frames=len(poses),values=output,
+        rest_vertices=len(v),waist_vertices=int(belly.sum()),floor=int(floor.sum()),sole=int(sole.sum()),
+        low=min(r["gap_min_mm"] for r in output),high=max(r["gap_max_mm"] for r in output),
+        minimum=min(r["waist_vertices_min_mm"] for r in output),max_error=max(r["max_error_px"] for r in output))
+    (dest/"assembly.json").write_text(json.dumps(report,indent=2),encoding="utf-8")
+    print("Assembly",{k:q for k,q in report.items() if k!="values"})
+
+
+if __name__=="__main__":
+    src,dest,ms=sys.argv[sys.argv.index("--")+1:]
+    check(Path(src),Path(dest),float(ms))
