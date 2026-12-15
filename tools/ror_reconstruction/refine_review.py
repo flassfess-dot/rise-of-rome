@@ -36,6 +36,21 @@ def valid_orientation(patch,candidate):
             and 0<=track["acceleration_px"]<=.65)
 
 
+def valid_fold(patch):
+    """Only permit zero pins when a very small shell had no original support."""
+    data=patch["fold"]
+    a,b=data["before"],data["after"]
+    return (0<patch["vertices"]<=8 and 0<patch["diameter_px"]<=4.
+            and 0<=patch["protected"]<=5 and patch["background"]>=max(1,8*patch["protected"])
+            and patch["protected"]<=patch["visible"]<=patch["footprints"]
+            and data["contacts"]>0 and 0<data["affected"]<.075*data["body_vertices"]
+            and 0<data["maximum_px"]<=3.5 and 0<=data["acceleration_px"]<=.65
+            and 0<data["moved_px"]<=data["maximum_px"]+data["rest_px"]+.0001
+            and 0<=data["rest_px"]<=.22 and data["area_min"]>=.43
+            and 0<a["compression"]<=b["compression"]<=b["stretch"]<=a["stretch"]
+            and 0<=b["strain"]<=a["strain"] and b["reversals"]==0)
+
+
 def valid_surface_patch(candidate):
     """Require the refitted neighbourhood to preserve every supported silhouette pixel."""
     data=candidate.get("corrective") or {}
@@ -44,7 +59,9 @@ def valid_surface_patch(candidate):
         patch=data["surface_patch"]
         a,b=patch["before"],patch["after"]
         frames=candidate["samples"]*8
-        if "orientation" in patch:
+        if "fold" in patch:
+            if "orientation" in patch or not valid_fold(patch):return False
+        elif "orientation" in patch:
             if not valid_orientation(patch,candidate):return False
         elif not (0<patch["diameter_px"]<=8 and patch["protected"]<=patch["visible"]<=frames):
             return False
@@ -52,7 +69,8 @@ def valid_surface_patch(candidate):
                 and patch["footprints"]==frames and patch["samples"]==candidate["samples"]*4
                 and 0<patch["vertices"]<=64
                 and patch["crossings"]>0 and patch["lost"]==[]
-                and 0<patch["protected"]<=min(patch["background"],.03*frames)
+                and (0<patch["protected"]<=min(patch["background"],.03*frames) or
+                     ("fold" in patch and patch["protected"]==0))
                 and 0<a["common"]==b["common"]
                 and 0<=b["rgb_mae"]<=a["rgb_mae"]<=255 and 0<=a["iou"]<=b["iou"]<=1):
             return False
@@ -408,7 +426,11 @@ def build(versions,candidates=(),batch=None,snapshot=None,baseline=None):
                 patch=z["surface_patch"]
                 if "orientation" in patch:
                     note+=f' · Поворот детали с сохранением всех {patch["vertices"]} вершин'
-                note+=f' · Восстановлено точек контура {patch["protected"]} из {patch["protected"]} · IoU участка {patch["before"]["iou"]:.2%} → {patch["after"]["iou"]:.2%}'
+                if "fold" in patch:
+                    note+=f' · Исправлена складка · затронуто вершин {patch["fold"]["affected"]}'
+                if patch["protected"]:
+                    note+=f' · Сохранено точек контура {patch["protected"]} из {patch["protected"]}'
+                note+=f' · IoU участка {patch["before"]["iou"]:.2%} → {patch["after"]["iou"]:.2%}'
             note+=f' · <a href="{base}corrective.json">Поправки к шагу · {z["knots"]} опорных форм</a>'
             note+=f' · макс. смещение {last["maximum_px"]:.3f} пикс. · у земли {last["support_px"]:.3f} пикс.'
             if z.get("split"):note+=f' · добавлено вершин {z["split"]["inserted"]}'

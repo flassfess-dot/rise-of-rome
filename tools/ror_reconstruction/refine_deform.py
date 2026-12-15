@@ -52,7 +52,7 @@ def source(src,unit,resurface=False,turn=False):
     return rec,seq,prev
 
 
-def trial(unit,version,parent,options,split=None,queue=False,resurface=False,turn=False):
+def trial(unit,version,parent,options,split=None,queue=False,resurface=False,turn=False,fold=None):
     start=time.monotonic()
     name=unit.name
     def tick(v):print(name,round(time.monotonic()-start,1),v,flush=True)
@@ -62,8 +62,8 @@ def trial(unit,version,parent,options,split=None,queue=False,resurface=False,tur
     if queue and (dest/"parent.json").exists():
         plan=json.loads((dest/"parent.json").read_bytes())
         if plan["version"]!=parent or plan["hash"]!=sha(src/"walk.glb"):raise ValueError("Different source on resume")
-    if turn and resurface:raise ValueError("Choose only one patch method")
-    resurface=resurface or turn
+    if sum((turn,resurface,fold is not None))>1:raise ValueError("Choose only one patch method")
+    resurface=resurface or turn or fold is not None
     if resurface and queue:raise ValueError("Refit requires independent validation")
     report,seq,prev=source(src,unit,resurface,turn)
     scale=seq.orbit.meters_per_pixel
@@ -78,7 +78,11 @@ def trial(unit,version,parent,options,split=None,queue=False,resurface=False,tur
     if resurface:
         from refine_resurface import extract,Anchors,footprint
         from refine_subdivide import write_split
-        if turn:
+        if fold is not None:
+            from refine_fold import ease
+            before,mesh,skin,detail=ease(seq,angle,mesh,skin,tick,fold)
+            turned=mesh,skin
+        elif turn:
             from refine_turn import orient
             before=mesh
             mesh,skin,detail=orient(seq,angle,mesh,skin,tick)
@@ -87,7 +91,7 @@ def trial(unit,version,parent,options,split=None,queue=False,resurface=False,tur
         else:
             mesh,skin,detail=extract(seq,angle,mesh,skin,tick)
             levels.append((mesh,skin,None))
-        anchors=Anchors(seq,angle,detail["pins"])
+        if detail["pins"]:anchors=Anchors(seq,angle,detail["pins"])
         torch.cuda.empty_cache()
     if split:
         from refine_subdivide import subdivide,write_split
@@ -102,10 +106,10 @@ def trial(unit,version,parent,options,split=None,queue=False,resurface=False,tur
                         maximum_px=sum(r["maximum_px"] for r in stages),tolerance=sum(r["tolerance"] for r in stages))
     tick(("corrective",parent,options))
     shapes,history,best=solve(seq,angle,mesh,skin,tick,anchors=anchors,locked=locked,**options)
-    if resurface and not turn:
+    if anchors is not None and not turn:
         shapes=anchors.refine(mesh,skin,shapes,options["maximum"],tick)
     shapes,points,bounds=guard(mesh,skin,shapes,tick,gradual=bool(split_info or resurface))
-    if resurface:
+    if anchors is not None:
         from refine_contours import gpu
         distances=anchors.distance(gpu(points))
         tick(('coverage',int((distances>=0.).sum()),float(distances.max())))
@@ -124,11 +128,14 @@ def trial(unit,version,parent,options,split=None,queue=False,resurface=False,tur
     np.savez(dest/"correction.npz",points=points,base=mesh.vertices,scale=scale,weights=weights,shape=shapes)
     base=dest/"unpainted.glb"
     original=src/"walk.glb"
-    if turn:
+    if turn or fold is not None:
         from refine_crease import write_rest
         from refine_rebind import save_track
         folder=dest/"oriented"
         folder.mkdir()
+        if fold is not None:
+            write_split(original,folder/"trim.glb",scale,before,turned[1],None)
+            original=folder/"trim.glb"
         write_rest(original,folder/"bind.glb",scale,before,turned[0])
         save_track(folder/"bind.glb",folder/"walk.glb",scale,turned[1],detail["track"])
         validate_parent(folder,*turned,scale)
@@ -156,6 +163,9 @@ def trial(unit,version,parent,options,split=None,queue=False,resurface=False,tur
     extra={}
     if resurface:
         audit=footprint(native(ROOT),seq,angle,src/"walk.glb",dest/"walk.glb",detail)
+        if fold is not None:
+            audit["fold"]=detail["fold"]
+            save(dest/"track.json",detail["track"])
         if turn:
             audit["orientation"]=detail["turn"]
             audit["orientation"]["frozen"]=True
@@ -172,6 +182,7 @@ def trial(unit,version,parent,options,split=None,queue=False,resurface=False,tur
 
 def main():
     parser=argparse.ArgumentParser()
+    parser.add_argument("--fold",type=float,nargs=4,metavar=("JOINT","X","Y","Z"),help="Ease an isolated local surface control over a fold")
     parser.add_argument("--turn",action="store_true",help="Reorient a small component without removing or deforming it")
     parser.add_argument("--resurface",action="store_true",help="Refit a small intersecting shell on the surrounding surface")
     parser.add_argument("--queue",action="store_true",help=argparse.SUPPRESS)
@@ -196,7 +207,7 @@ def main():
     else:os.environ["CUDA_VISIBLE_DEVICES"]=device
     torch.set_num_threads(1)
     units=discover(ASSETS)
-    options={k:v for k,v in vars(args).items() if k not in ("version","cases","subdivide","tolerance","second","queue","resurface","turn")}
+    options={k:v for k,v in vars(args).items() if k not in ("version","cases","subdivide","tolerance","second","queue","resurface","turn","fold")}
     split=[] if args.subdivide is None else [dict(length=args.subdivide,tolerance=args.tolerance)]
     if args.second:
         if not split or args.tolerance+args.second[1]>.10:
@@ -204,7 +215,7 @@ def main():
         split.append(dict(length=args.second[0],tolerance=args.second[1]))
     for case in args.cases:
         parent,key=case.split("/")
-        trial(units[key],args.version,parent,options,split,args.queue,args.resurface,args.turn)
+        trial(units[key],args.version,parent,options,split,args.queue,args.resurface,args.turn,args.fold)
         torch.cuda.empty_cache()
 
 
