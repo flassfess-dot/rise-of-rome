@@ -276,11 +276,52 @@ def valid_attachment(candidate):
         return False
 
 
+def valid_interval(candidate):
+    """Require clean high-rate scans on the final surface, covering the original contact times."""
+    data=candidate.get("corrective") or {}
+    if "interval" not in data:return True
+    try:
+        row=data["interval"]
+        times=row["times"]
+        n=row["samples"]
+        shell=row.get("shell")
+        if shell is not None:
+            ids=shell["vertices"]
+            if not (4<=len(set(ids))==len(ids)<=8 and min(ids)>=0
+                    and max(ids)<candidate["topology"]["vertices_after_weld"]+len(ids)
+                    and 0<shell["diameter_px"]<=2. and 0<=shell["visible"]<=12
+                    and shell["supported"]==shell["background"]==0 and not row["turns"]
+                    and shell["identical_masks"]==candidate["samples"]*8
+                    and not row["post_turn"]):
+                return False
+        if not (row["steps"]==128 and row["local_steps"]==1024 and n==candidate["samples"]*32
+                and row["output"]==candidate["glb"] and bool(re.fullmatch(r"[a-z0-9_]+",row["solve"]))
+                and bool(re.fullmatch(r"[a-f0-9]{64}",row["hash"])) and row["hash"]!=candidate["glb"]
+                and 0<=row["post_turn"]<=row["before"] and 0<len(times)<=row["before"]
+                and times==sorted(set(times)) and 0<=times[0]<=times[-1]<n
+                and row["after"]==row["local_after"]==0 and 0<=row["maximum_px"]<=.5
+                and 0<=row["vertices"]<candidate["topology"]["vertices_after_weld"]
+                and (row["vertices"]>0)==(row["maximum_px"]>0.) and (row["vertices"] or row["turns"] or shell)
+                and bool(row["turns"] or shell)==(row["post_turn"]<row["before"])):
+            return False
+        targets={(t*8+i)%(8*n) for t in times for i in range(-108,109)}
+        if not len(targets)<=row["local_samples"]<=8*n:return False
+        for before,after in row["turns"]:
+            if (len(before)!=2 or len(after)!=2 or any(len(set(f))!=3 for f in before+after)
+                    or set(sum(before,[]))!=set(sum(after,[])) or len(set(sum(after,[])))!=4
+                    or set(before[0])&set(before[1])==set(after[0])&set(after[1])):
+                return False
+        return True
+    except (TypeError,KeyError,ValueError,IndexError):
+        return False
+
+
 def valid_correction(candidate):
     """Both replays must independently reproduce the same bounded cyclic controls."""
     data=candidate.get("corrective") or {}
     dense=candidate.get("dense") or {}
     count=candidate["samples"]
+    if not valid_interval(candidate):return False
     if not valid_surface_patch(candidate) or not valid_stride(candidate) or not valid_attachment(candidate):return False
     try:
         last=data["guard"][-1]
@@ -472,7 +513,15 @@ def restore_selection(models,prior):
         models[name]=ordered
 
 
-def build(versions,candidates=(),batch=None,snapshot=None,baseline=None):
+def motion_status(row):
+    scan=row.get("motion")
+    if not scan:return "нет проверки с 128 отсчётами"
+    if scan["hits"]:return "контакт между отсчётами в Blender"
+    if scan["partial"]:return "проверена часть сигналов видеокарты"
+    return ""
+
+
+def build(versions,candidates=(),batch=None,snapshot=None,baseline=None,motion=False):
     if snapshot is not None and not re.fullmatch(r"[a-z][a-z0-9_]{0,40}",snapshot):
         raise ValueError("Invalid snapshot name")
     label="review" if snapshot is None else "review_"+snapshot
@@ -555,8 +604,13 @@ def build(versions,candidates=(),batch=None,snapshot=None,baseline=None):
             if data["corrective"] is not None and not valid_correction(data) and not (version in candidates and models[key]):
                 print("Skipping unchecked corrective surface",folder,flush=True)
                 continue
+            if motion:
+                from refine_motion import result as motion_result
+                data["motion"]=motion_result(root,data["glb"],data["samples"]//4)
             if version in candidates and models[key]:
                 data["regressions"]=regressions(models[key][-1],data)
+                if motion and (not archive or index>=cutoff) and motion_status(data):
+                    data["regressions"].append(motion_status(data))
                 if data["regressions"]:
                     models[key].insert(len(models[key])-1,data)
                     continue
@@ -668,15 +722,28 @@ def build(versions,candidates=(),batch=None,snapshot=None,baseline=None):
             note+=f' Корзина · пик пересечений с телом {z["max_pairs"][1]} · внутри {z["max_pairs"][2]}'
             if z["grip_worst_px"] is not None:
                 note+=f' · макс. зазор у ладони {z["grip_worst_px"]:.2f} пикс.'
+        scan=x.get("motion")
+        high=""
+        if scan:
+            path=f'motion_checks/{x["glb"]}.json'
+            links+=f' <a href="{path}">Шаг 1/128</a>'
+            high=f'<small>×128 · {scan["hits"]} поз</small>'
+            if scan["partial"]:high='<small>×128 · выборочно</small>'
+            if scan["checks"]:
+                note+=f'<br>Проверено в Blender {scan["checks"]} дополнительных положений. С пересечениями {scan["hits"]}.'
+            if scan["positions"]:
+                moments=", ".join(f"{p//128+1} + {p%128}/128" for p in scan["positions"][:3])
+                note+=f' Фазы {moments}.'
+            if scan["partial"]:note+=" Проверена выборка сигналов видеокарты."
         if x["regressions"]:
             note+="<br>Оставлена предыдущая версия. Причина — "+", ".join(x["regressions"])
         if note:note=f'<div class="note">{note}</div>'
-        flag="risk" if x["peak_pairs"] or bind_count!=0 or (x["dense"] and x["dense"]["peak"]) else "pass"
+        flag="risk" if (motion and motion_status(x)) or x["peak_pairs"] or bind_count!=0 or (x["dense"] and x["dense"]["peak"]) else "pass"
         return f'''<tr class="{"alt" if alternate else "main"}"><td>{name}<small>{tag}</small></td>
         <td>{a["mean"]:.2%}</td><td><strong>{b["mean"]:.2%}</strong></td>
         <td>{b["worst"]:.2%}<small>D{b["view"]:02} · фаза {1+b["phase"]}</small></td>
         <td>{b["bottom"]:.2%}</td><td>{b["rgb_mae"]:.2f}</td>
-        <td class="{flag}">{x["peak_pairs"]}<small>{x["hits"]} / {x["samples"]}</small></td>
+        <td class="{flag}">{x["peak_pairs"]}<small>{x["hits"]} / {x["samples"]}</small>{high}</td>
         <td>{b["keys_99"]} / {x["keys"]}</td><td>{links}{note}</td></tr>'''
     for name in order:
         records=models[name]
@@ -692,12 +759,27 @@ def build(versions,candidates=(),batch=None,snapshot=None,baseline=None):
                     and z["topology"].get("rest_crossing_pairs")==0 for z in current)
     bind_checked=sum("rest_crossing_pairs" in z["topology"] for z in current)
     clear=sum(clean_motion(z) and z["topology"].get("rest_crossing_pairs")==0 for z in current)
+    scan_summary=None
+    scan_note=""
+    if motion:
+        scans=[r["motion"] for r in current if r.get("motion")]
+        scan_summary=dict(models=len(scans),samples=sum(r["samples"] for r in scans),
+              partial=sum(bool(r["partial"]) for r in scans),contacts=sum(r["hits"] for r in scans),
+              confirmed=sum(bool(r["hits"]) for r in scans),checks=sum(r["checks"] for r in scans))
+        clear_motion=sum(clean_motion(z) and not motion_status(z) for z in current)
+        clear=sum(clean_motion(z) and not motion_status(z) and z["topology"].get("rest_crossing_pairs")==0 for z in current)
+        scan_note=f"""<p>Дополнительная проверка движения с 128 отсчётами на фазу охватила {len(scans)} из {count} моделей и {scan_summary['samples']} положений.
+        Blender подтвердил пересечения у {scan_summary['confirmed']} моделей в {scan_summary['contacts']} положениях.
+        Моделей с выборочной проверкой сигналов видеокарты в Blender — {scan_summary['partial']}.
+        В столбце «Пары» отметка ×128 показывает число положений с подтверждённым контактом.
+        Счётчик чистых моделей учитывает только полностью проверенные сигналы.
+        Между проверенными моментами могут остаться краткие пересечения.</p>"""
     keys=sum(z["keys"] for z in current)
     keys_99=sum(z["after"]["keys_99"] for z in current)
     pending=sorted(wanted-set(order))
     stamp=datetime.now().isoformat(" ",timespec="minutes")
     save(root/f"{label}.json",dict(time=stamp,baseline=baseline,versions=versions,candidates=candidates,mean=mean,over99=passing,clear=clear,clear_motion=clear_motion,bind_checked=bind_checked,
-                                dense_checked=dense_checked,dense_clean=dense_clean,
+                                dense_checked=dense_checked,dense_clean=dense_clean,motion=scan_summary,
                                 pending=pending,keys=keys,keys_99=keys_99,variants=dict(models)))
     highlight=""
     if (root/"highlights.mp4").is_file() and (root/"highlights.json").is_file():
@@ -710,7 +792,10 @@ def build(versions,candidates=(),batch=None,snapshot=None,baseline=None):
         film=manifest.with_suffix(".mp4")
         reel=json.loads(manifest.read_bytes())
         if not film.is_file() or sha(film)!=reel["sha256"]:continue
-        title={"carriages":"Колесницы · с первой сборкой",
+        title={"sweep375":"Пять обновлённых моделей · восемь направлений, спрайт и два экспорта",
+               "contours327":"Предыдущая подборка · шесть моделей",
+               "rim330":"Колёса крупным планом · полный оборот",
+               "carriages":"Колесницы · с первой сборкой",
                "archers":"Лучники · с предыдущей версией",
                "archers_atlas":"Лучники · после уточнения текстуры на 45 фазах",
                "baskets":"Корзины · с первой сборкой",
@@ -728,7 +813,21 @@ def build(versions,candidates=(),batch=None,snapshot=None,baseline=None):
                "surfaces":"Движение и складки · с предыдущей версией",
                "difficult":"Сложные ракурсы · проверка после правок",
                "wheels":"Колесницы · с предыдущей версией"}.get(manifest.stem[5:],manifest.stem[5:])
-        if re.fullmatch(r"reel_(roster|difficult)[0-9]*",manifest.stem):
+        if manifest.stem=="reel_sweep375":
+            markers=[]
+            seen=set()
+            for item in reel["chapters"]:
+                key=item["case"]
+                if key in seen:continue
+                seen.add(key)
+                t=item["start"]/reel["fps"]
+                markers.append(f'<a href="{film.name}#t={t:.2f}">{int(t)//60}:{int(t)%60:02} · '
+                               f'{html.escape(key.split("/")[-1])}</a>')
+            if not seen.issubset(selected):title+=" · другая подборка"
+            highlight=(f'<p><a href="{film.name}">{title} · {reel["frames"]/reel["fps"]:.1f} с</a></p>'
+                       f'<details><summary>Перейти к модели · {len(markers)}</summary>'
+                       +"<br>".join(markers)+"</details>")+highlight
+        elif re.fullmatch(r"reel_(roster|difficult)[0-9]*",manifest.stem):
             full=manifest.stem.startswith("reel_roster")
             title="Все модели" if full else "Худшие ракурсы и две соседние камеры"
             cases={entry["case"] for entry in reel["chapters"]}
@@ -793,7 +892,8 @@ def build(versions,candidates=(),batch=None,snapshot=None,baseline=None):
     пересечений и геометрии. Причины отклонения видны в раскрытых строках.</p>
     <p>Совпадение от 99% у {keys_99} из {keys} отдельных кадров. Исходная поза проверена у {bind_checked} из {count} моделей. Без пересечений в движении · {clear_motion} из {count}.</p>
     <p>Проверку в Blender с 16 отсчётами на фазу прошли {dense_checked} из {count} выбранных моделей.
-    Из них у {dense_clean} нет пересечений в проверенных позах и в покое.</p>
+    Из них у {dense_clean} нет пересечений на этой сетке времени и в покое.</p>
+    {scan_note}
     <details><summary>Как читать таблицу</summary><p>Среднее и минимум IoU рассчитаны по всем фазам с 32 направлений.
     «Низ» показывает нижнюю треть в двух профилях. RGB показывает среднюю ошибку цвета от 0 до 255
     на общих пикселях. В столбце «Пары» указаны пиковое число пересекающихся пар треугольников и
@@ -821,7 +921,8 @@ if __name__=="__main__":
     parser.add_argument("versions",nargs="+",help="Earlier versions first")
     parser.add_argument("--candidates",nargs="+",default=[])
     parser.add_argument("--batch")
+    parser.add_argument("--motion",action="store_true",help="Require high-rate scans for new selections and show confirmed transient contacts")
     parser.add_argument("--baseline",help="Recheck the signed choices of an earlier review before adding candidates")
     parser.add_argument("--snapshot",help="Save review_NAME.html and its JSON separately from the live queue")
     args=parser.parse_args()
-    build(args.versions,args.candidates,args.batch,args.snapshot,args.baseline)
+    build(args.versions,args.candidates,args.batch,args.snapshot,args.baseline,args.motion)

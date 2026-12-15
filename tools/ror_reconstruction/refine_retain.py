@@ -52,7 +52,7 @@ def damp(faces,weights,shapes,seeds):
     gain=np.ones(shapes.shape[:2],dtype=shapes.dtype)
     for p,ids in seeds:
         controls=weights[p]>1.e-8
-        mask=np.zeros(len(gain.T),bool)
+        mask=np.zeros(gain.shape[1],bool)
         mask[ids]=True
         for strength in (0.,.42,.82):
             region=np.ix_(controls,mask)
@@ -61,9 +61,9 @@ def damp(faces,weights,shapes,seeds):
     return shapes*gain[:,:,None]
 
 
-def recover(seq,src,prior,mesh,skin,plan,options,split,tick):
+def resume(seq,src,prior,mesh,skin,options,split,contacts=False):
     """Reuse only a checked solve on exactly the same geometry, skin and sampling grid."""
-    if plan["kind"]!="feature" or not verified(prior):raise ValueError("Expected a verified detail solve")
+    if not verified(prior):raise ValueError("Expected a verified solve")
     def read(key):return json.loads((prior/(key+".json")).read_bytes())
     meta,report,geo=read("corrective"),read("report"),read("geometry")
     digest=report["hashes"]["walk.glb"]
@@ -71,8 +71,8 @@ def recover(seq,src,prior,mesh,skin,plan,options,split,tick):
     if (meta["options"]!=options or meta["split"]!=split or
             meta["parent"]!=dict(version=src.parent.name,hash=sha(src/"walk.glb")) or
             report["registration"]!=json.loads(json.dumps(seq.manifest())) or
-            report["angle"]!=30 or not audit or audit["substeps"]!=16 or audit["peak"] or
-            audit["rest"] or not np.array_equal(np.load(src/"line-fit.npy"),np.load(prior/"line-fit.npy"))):
+            report["angle"]!=30 or not audit or audit["substeps"]!=16 or audit["rest"] or
+            (not contacts and audit["peak"]) or "corrective" not in audit):
         raise ValueError("Incompatible reference or solve")
     old=Skin.load(prior/"skin.npz")
     weights=schedule(seq.period,options["knots"])
@@ -82,8 +82,17 @@ def recover(seq,src,prior,mesh,skin,plan,options,split,tick):
                 or not all(np.array_equal(val,vars(old)[key]) for key,val in vars(skin).items())
                 or not np.array_equal(mesh.vertices,pack["base"]) or not np.array_equal(weights,pack["weights"])
                 or shapes.shape!=(weights.shape[1],*mesh.vertices.shape) or not np.isfinite(shapes).all()
-                or np.any(shapes[:,plan["locked"]])):
+                or float(pack["scale"])!=seq.orbit.meters_per_pixel):
             raise ValueError("Source geometry, skin or controls changed")
+    return shapes,read("history"),meta["selected_step"],digest
+
+
+def recover(seq,src,prior,mesh,skin,plan,options,split,tick):
+    shapes,history,best,digest=resume(seq,src,prior,mesh,skin,options,split)
+    if (plan["kind"]!="feature" or np.any(shapes[:,plan["locked"]]) or
+            not np.array_equal(np.load(src/"line-fit.npy"),np.load(prior/"line-fit.npy"))):
+        raise ValueError("Expected the same rigid detail")
+    weights=schedule(seq.period,options["knots"])
     before=changes(seq,src,prior)
     tick(("detail change",before))
     if not before["lost"]:raise ValueError("No missing reference support")
@@ -97,4 +106,4 @@ def recover(seq,src,prior,mesh,skin,plan,options,split,tick):
     count=int(np.any(eased!=shapes,axis=(0,2)).sum())
     if not count:raise ValueError("No movable support")
     info=dict(solve=prior.parent.name,hash=digest,before=before,vertices=count)
-    return eased,read("history"),meta["selected_step"],info
+    return eased,history,best,info

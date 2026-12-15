@@ -56,7 +56,7 @@ def source(src,unit,resurface=False,turn=False,attached=False):
     return rec,seq,prev
 
 
-def trial(unit,version,parent,options,split=None,queue=False,resurface=False,turn=False,fold=None,diagonals=None,stride=None,hoof=False,rider=False,attached=False,rich=False,spokes=None,retain=None):
+def trial(unit,version,parent,options,split=None,queue=False,resurface=False,turn=False,fold=None,diagonals=None,stride=None,hoof=False,rider=False,attached=False,rich=False,spokes=None,retain=None,impact=None,edges=None,prune=False):
     start=time.monotonic()
     name=unit.name
     def tick(v):print(name,round(time.monotonic()-start,1),v,flush=True)
@@ -66,11 +66,15 @@ def trial(unit,version,parent,options,split=None,queue=False,resurface=False,tur
     if queue and (dest/"parent.json").exists():
         plan=json.loads((dest/"parent.json").read_bytes())
         if plan["version"]!=parent or plan["hash"]!=sha(src/"walk.glb"):raise ValueError("Different source on resume")
+    if prune and (not impact or edges):raise ValueError("Prune only a standalone contact shell")
+    if edges and not impact:raise ValueError("Turn edges only for intermediate contacts")
     if retain and (not attached or spokes or queue):raise ValueError('Retain a detail in attached mode, outside the queue')
     if spokes and not attached:raise ValueError("Adjust spokes in attached mode")
     if diagonals and fold is None:raise ValueError("Requires a fold repair")
     if sum((turn,resurface,fold is not None,stride is not None,hoof,rider,attached))>1:raise ValueError("Choose only one patch method")
     resurface=resurface or rider or hoof or turn or fold is not None
+    if impact and (resurface or stride or attached or queue or retain):
+        raise ValueError("Requires a plain surface and an independent replay")
     if (resurface or stride or spokes) and queue:raise ValueError("Refit requires independent validation")
     report,seq,prev=source(src,unit,resurface or bool(stride),turn or rider or bool(stride),attached)
     scale=seq.orbit.meters_per_pixel
@@ -137,15 +141,25 @@ def trial(unit,version,parent,options,split=None,queue=False,resurface=False,tur
         from refine_subdivide import subdivide,write_split
         stages=[]
         for settings in split:
-            mesh,skin,edges,report_split=subdivide(mesh,skin,tick,locked=locked,rest_scale=scale,**settings)
-            levels.append((mesh,skin,edges))
+            mesh,skin,inserted_edges,report_split=subdivide(mesh,skin,tick,locked=locked,rest_scale=scale,**settings)
+            levels.append((mesh,skin,inserted_edges))
             stages.append(report_split)
             torch.cuda.empty_cache()
         split_info=dict(stages=stages,original=stages[0]["original"],samples=seq.period*16,
                         inserted=sum(r["inserted"] for r in stages),
                         maximum_px=sum(r["maximum_px"] for r in stages),tolerance=sum(r["tolerance"] for r in stages))
     tick(("corrective",parent,options))
-    if retain:
+    if impact:
+        from refine_retain import resume
+        from refine_impact import refit
+        prior=output_folder(impact,name)
+        initial,history,best,digest=resume(seq,src,prior,mesh,skin,options,split_info,contacts=True)
+        mesh,skin,initial,shapes,interval,times=refit(mesh,skin,initial,options["maximum"],edges,tick,seq if prune else None)
+        if prune:
+            from refine_subdivide import write_split
+            levels.append((mesh,skin,None))
+        interval.update(solve=impact,hash=digest)
+    elif retain:
         from refine_retain import changes,recover
         prior=output_folder(retain,name)
         shapes,history,best,retained=recover(seq,src,prior,mesh,skin,plan,options,split_info,tick)
@@ -157,6 +171,9 @@ def trial(unit,version,parent,options,split=None,queue=False,resurface=False,tur
     if rider or attached:shapes[:,locked]=0.
     shapes,points,bounds=guard(mesh,skin,shapes,tick,gradual=bool(split_info or resurface or stride),
                                locked=locked if rider or attached else None)
+    if impact:
+        from refine_impact import check
+        check(mesh,skin,shapes,initial,interval,times,tick)
     if (rider or attached) and np.any(shapes[:,locked]):raise ValueError("Rigid component cannot deform")
     if anchors is not None:
         from refine_contours import gpu
@@ -209,12 +226,19 @@ def trial(unit,version,parent,options,split=None,queue=False,resurface=False,tur
         validate_parent(folder,*turned,scale)
         original=folder/"walk.glb"
     if levels:
-        for index,(surface,rig,edges) in enumerate(levels):
+        for index,(surface,rig,inserted_edges) in enumerate(levels):
             folder=dest/f"refined_{index}"
             folder.mkdir(exist_ok=queue)
-            write_split(original,folder/"walk.glb",scale,surface,rig,edges)
+            write_split(original,folder/"walk.glb",scale,surface,rig,inserted_edges)
             validate_parent(folder,surface,rig,scale)
             original=folder/"walk.glb"
+    if edges:
+        from refine_impact import write_turns
+        folder=dest/"retriangulated"
+        folder.mkdir()
+        write_turns(original,folder/"walk.glb",scale,mesh,interval["turns"])
+        validate_parent(folder,mesh,skin,scale)
+        original=folder/"walk.glb"
     write_shapes(original,base,scale,mesh,shapes,weights)
     tick("Retaining UVs and refining the shared texture")
     rays,raw=samples(seq,angle,base,rows=seq.period,cap=12_000_000,
@@ -229,6 +253,12 @@ def trial(unit,version,parent,options,split=None,queue=False,resurface=False,tur
     error=replay_error(dest/"walk.glb",mesh,scale,points)
     if not error<=.008:raise ValueError(f"Incorrect replay at keys: {error}")
     extra={}
+    if impact:
+        interval["output"]=sha(dest/"walk.glb")
+        if prune:
+            from refine_impact import masks
+            interval["shell"]["identical_masks"]=masks(seq,prior,dest)
+        extra["interval"]=interval
     if rich:extra["texture"]=dict(passes=90,diffusion=.045,anchor=.003,robust_floor=1.6)
     if attached:
         from refine_attachment import audit as check_item
@@ -271,6 +301,9 @@ def trial(unit,version,parent,options,split=None,queue=False,resurface=False,tur
 
 def main():
     parser=argparse.ArgumentParser()
+    parser.add_argument("--prune-contact",action="store_true",help="Require proof of zero unique coverage before removing a tiny colliding shell")
+    parser.add_argument("--impact",metavar="VERSION",help="Reopen a checked solve for contacts between ordinary sample times")
+    parser.add_argument("--edge",dest="edges",type=int,action="append",nargs=2,metavar=("I","J"),help="Swap a UV-continuous diagonal in the refined mesh")
     parser.add_argument("--retain",metavar="VERSION",help="Ease moving supports lost in a checked correction of this same parent")
     parser.add_argument("--spokes",type=float,nargs=2,metavar=("WIDTH","DEPTH"),help="Fit one narrower spoke section before locking both wheels")
     parser.add_argument("--rich",action="store_true",help="Refine shared texture over all phases with a robust colour loss")
@@ -304,7 +337,7 @@ def main():
     else:os.environ["CUDA_VISIBLE_DEVICES"]=device
     torch.set_num_threads(1)
     units=discover(ASSETS)
-    options={k:v for k,v in vars(args).items() if k not in ("version","cases","subdivide","tolerance","second","queue","resurface","turn","fold","diagonal","stride","hoof","rider","attached","rich","spokes","retain")}
+    options={k:v for k,v in vars(args).items() if k not in ("version","cases","subdivide","tolerance","second","queue","resurface","turn","fold","diagonal","stride","hoof","rider","attached","rich","spokes","retain","impact","edges","prune_contact")}
     split=[] if args.subdivide is None else [dict(length=args.subdivide,tolerance=args.tolerance)]
     if args.second:
         if not split or args.tolerance+args.second[1]>.10:
@@ -312,7 +345,7 @@ def main():
         split.append(dict(length=args.second[0],tolerance=args.second[1]))
     for case in args.cases:
         parent,key=case.split("/")
-        trial(units[key],args.version,parent,options,split,args.queue,args.resurface,args.turn,args.fold,args.diagonal,args.stride,args.hoof,args.rider,args.attached,args.rich,args.spokes,args.retain)
+        trial(units[key],args.version,parent,options,split,args.queue,args.resurface,args.turn,args.fold,args.diagonal,args.stride,args.hoof,args.rider,args.attached,args.rich,args.spokes,args.retain,args.impact,args.edges,args.prune_contact)
         torch.cuda.empty_cache()
 
 

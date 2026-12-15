@@ -45,7 +45,7 @@ def check_corrective(src,record,mesh,scale):
     return meta
 
 
-def repaint(unit,parent,version,diffusion,corrective=False):
+def repaint(unit,parent,version,diffusion,corrective=False,all_visible=False):
     name=unit.name
     start=time.monotonic()
     def tick(v):print(name,round(time.monotonic()-start,1),v,flush=True)
@@ -74,12 +74,15 @@ def repaint(unit,parent,version,diffusion,corrective=False):
     np.savez(dest/"surface.npz",v=m.vertices,f=m.faces)
     shutil.copyfile(base,dest/"unpainted.glb")
     tick("Fitting all phases")
-    rays,raw=samples(seq,angle,base,rows=seq.period,cap=12_000_000)
+    cap=seq.orbit.canvas_size**2*32*seq.period if all_visible else 12_000_000
+    rays,raw=samples(seq,angle,base,rows=seq.period,cap=cap)
     save(dest/"parent.json",dict(version=parent,hash=record["hashes"]["walk.glb"],base=sha(base),
                                  rays=len(rays),rows=seq.period,diffusion=diffusion))
     if corrective:
         settings=dict(passes=90,diffusion=diffusion,anchor=.003,robust_floor=1.6)
+        if all_visible:settings.update(passes=52,anchor=.015,robust_floor=3.2)
         tex=refine(raw,rays,**settings)
+        if all_visible:settings.update(all_visible=True,rays=len(rays))
     else:
         tex=refine(raw,rays,passes=18,diffusion=diffusion,anchor=.03)
     del rays
@@ -90,6 +93,9 @@ def repaint(unit,parent,version,diffusion,corrective=False):
         shutil.copyfile(src/"correction.npz",dest/"correction.npz")
         if sha(dest/"correction.npz")!=record["hashes"]["correction.npz"]:raise ValueError("Correction changed")
         meta.update(texture=settings,prior_texture=record["hashes"]["walk.glb"])
+        if "interval" in meta:
+            if meta["interval"]["output"]!=record["hashes"]["walk.glb"]:raise ValueError("Surface changed")
+            meta["interval"]["output"]=sha(dest/"walk.glb")
         save(dest/"corrective.json",meta)
     del original
     assess(unit,seq,native(ROOT),angle,record["bind"],skin,prev,dest,tick,4,True)
@@ -100,6 +106,7 @@ def repaint(unit,parent,version,diffusion,corrective=False):
 
 if __name__=="__main__":
     parser=argparse.ArgumentParser()
+    parser.add_argument("--all-visible",action="store_true",help="Include every valid projection on large multi-view atlases")
     parser.add_argument("--corrective",action="store_true",help="Refit a shared texture without changing the existing shape keys")
     parser.add_argument("--version",required=True)
     parser.add_argument("--diffusion",type=float,default=.65)
@@ -114,4 +121,4 @@ if __name__=="__main__":
     units=discover(ASSETS)
     for case in args.cases:
         parent,name=case.split("/")
-        repaint(units[name],parent,args.version,args.diffusion,args.corrective)
+        repaint(units[name],parent,args.version,args.diffusion,args.corrective,args.all_visible)
