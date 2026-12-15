@@ -257,6 +257,9 @@ def build(versions,candidates=(),batch=None,snapshot=None):
     mean=sum(z["after"]["mean"] for z in current)/max(1,count)
     passing=sum(z["after"]["mean"]>=.99 for z in current)
     clear_motion=sum(clean_motion(z) for z in current)
+    dense_checked=sum((z.get("dense") or {}).get("substeps",0)>=16 for z in current)
+    dense_clean=sum((z.get("dense") or {}).get("substeps",0)>=16 and clean_motion(z)
+                    and z["topology"].get("rest_crossing_pairs")==0 for z in current)
     bind_checked=sum("rest_crossing_pairs" in z["topology"] for z in current)
     clear=sum(clean_motion(z) and z["topology"].get("rest_crossing_pairs")==0 for z in current)
     keys=sum(z["keys"] for z in current)
@@ -264,6 +267,7 @@ def build(versions,candidates=(),batch=None,snapshot=None):
     pending=sorted(wanted-set(order))
     stamp=datetime.now().isoformat(" ",timespec="minutes")
     save(root/f"{label}.json",dict(time=stamp,versions=versions,candidates=candidates,mean=mean,over99=passing,clear=clear,clear_motion=clear_motion,bind_checked=bind_checked,
+                                dense_checked=dense_checked,dense_clean=dense_clean,
                                 pending=pending,keys=keys,keys_99=keys_99,variants=dict(models)))
     highlight=""
     if (root/"highlights.mp4").is_file() and (root/"highlights.json").is_file():
@@ -284,6 +288,7 @@ def build(versions,candidates=(),batch=None,snapshot=None):
                "carriers":"Переноска груза · с первой сборкой",
                "carrying91":"Носильщики · игровой спрайт и две версии шага",
                "contacts91":"Носильщики · пересечения подола в движении",
+               "workers106":"Собиратель и фермеры · ходьба с прежней и уточнённой сеткой",
                "rowing105":"Трирема · оригинал и две версии гребка с восьми сторон",
                "surfaces":"Движение и складки · с предыдущей версией",
                "difficult":"Сложные ракурсы · проверка после правок",
@@ -352,6 +357,8 @@ def build(versions,candidates=(),batch=None,snapshot=None):
     Дополнительный проход заменяет основную строку только после сопоставления силуэта, цвета,
     пересечений и геометрии. Причины отклонения видны в раскрытых строках.</p>
     <p>Совпадение от 99% у {keys_99} из {keys} отдельных кадров. Исходная поза проверена у {bind_checked} из {count} моделей. Без пересечений в движении · {clear_motion} из {count}.</p>
+    <p>Проверку в Blender с 16 отсчётами на фазу прошли {dense_checked} из {count} выбранных моделей.
+    Из них у {dense_clean} нет пересечений в проверенных позах и в покое.</p>
     <details><summary>Как читать таблицу</summary><p>Среднее и минимум IoU рассчитаны по всем фазам с 32 направлений.
     «Низ» показывает нижнюю треть в двух профилях. RGB показывает среднюю ошибку цвета от 0 до 255
     на общих пикселях. В столбце «Пары» указаны пиковое число пересекающихся пар треугольников и
