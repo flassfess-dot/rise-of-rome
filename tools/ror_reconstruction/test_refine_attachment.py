@@ -7,8 +7,8 @@ import unittest
 import numpy as np
 import trimesh
 
-from refine_attachment import component,envelope,layout,serialized,split_team
-from refine_review import valid_attachment
+from refine_attachment import component,frozen_groups,envelope,layout,serialized,split_team
+from refine_review import valid_attachment,valid_coverage
 from refine_spokes import check_surface
 from refine_suite import family_flags
 
@@ -38,6 +38,21 @@ class AttachmentTests(unittest.TestCase):
         with self.assertRaises(ValueError):component(mesh,skin,"object")
         weights[3]=[1.,0.]
         with self.assertRaises(ValueError):component(mesh,skin,"object")
+
+    def test_keep_every_previous_fixed_vertex(self):
+        mesh=SimpleNamespace(faces=np.array([[0,1,2],[3,4,5]]),vertices=np.zeros((6,3)))
+        skin=SimpleNamespace(names=["skin","object"],ids=np.array([[0,1]]*6),
+                             weights=np.array([[1.,0.]]*3+[[0.,1.]]*3))
+        item=dict(joints=["object"],counts=[3],rigid=3,locked=3)
+        shape=np.zeros((2,6,3))
+        shape[1,:2]=.04
+        rigid,locked=frozen_groups(mesh,skin,shape,item)
+        np.testing.assert_array_equal(rigid,[3,4,5])
+        np.testing.assert_array_equal(locked,[2,3,4,5])
+        for bad in (dict(locked=5),dict(counts=[2]),dict(rigid=2),dict(joints=["skin"])):
+            with self.assertRaises(ValueError):frozen_groups(mesh,skin,shape,dict(item,**bad))
+        shape[0,4,2]=1.e-7
+        with self.assertRaises(ValueError):frozen_groups(mesh,skin,shape,item)
 
     def test_dynamic_proximity(self):
         points=np.zeros((4,4,3))
@@ -74,6 +89,15 @@ class AttachmentTests(unittest.TestCase):
         row=dict(samples=180,feature=state,corrective=attached,glb="b",detail=dict(radius=.59),
                  topology=dict(vertices_after_weld=35949,component_vertices=[35335,614]))
         self.assertTrue(valid_attachment(row))
+        fit=dict(fixed=896,source="a",output="b",samples=5760,views=32,period=45,
+                 steps=248,cap=.235,maximum_px=.18,local=0,times=[])
+        def check(**extra):
+            return valid_coverage(dict(row,corrective=dict(attached,coverage=dict(fit,**extra))))
+        line=dict(gained=1,lost=[],added=0,removed=2)
+        self.assertTrue(check(line=line))
+        self.assertFalse(check())
+        self.assertFalse(check(line=dict(line,lost=[[1,4,14,25]])))
+        self.assertFalse(check(line=line,fixed=888))
         for bad in (dict(source="b"),dict(output="a"),dict(maximum_px=.01),dict(counts=[15]),
                     dict(rigid=613),dict(locked=613),dict(errors_px=[.09,.001]),dict(frames=1)):
             self.assertFalse(valid_attachment(dict(row,corrective=dict(attached,attachment=dict(item,**bad)))))
@@ -83,6 +107,11 @@ class AttachmentTests(unittest.TestCase):
                             max_pairs=[0]*3,rigid_error_px=.0001)
         item.update(kind="basket",joints=["Basket.Shell"])
         self.assertTrue(valid_attachment(row))
+        replay=dict(check=[48,64],source=[8],blender=[[48,0],[64,0]])
+        self.assertTrue(check(times=[8],local=217,rigid_check=replay))
+        self.assertFalse(check(times=[8],local=217,rigid_check=dict(replay,blender=[[48,0]])))
+        self.assertFalse(check(times=[8],local=217,rigid_check=dict(replay,check=[48],blender=[[48,0]])))
+        self.assertFalse(check(times=[8],local=217,rigid_check=dict(replay,blender=[[48,0],[64,1]])))
         item["serialized"]=dict(pairs=1,remaining=0,rounding_px=.000004)
         self.assertTrue(valid_attachment(row))
         item["serialized"]["remaining"]=1
@@ -95,6 +124,11 @@ class AttachmentTests(unittest.TestCase):
         wheels.update(wheels=dict(source=dict(spokes=8)),rolling=dict(rigid_error_px=.00001,openings=[8,8],
             max_pairs=[0]*7,pairs=[[0]*7]*180,axis_dot=1.,rotation=[dict(turns=1.,max_step_error_deg=.001)]*2))
         self.assertTrue(valid_attachment(wheels))
+        trial=copy.deepcopy(wheels)
+        trial["corrective"]["coverage"]=fit
+        self.assertTrue(valid_coverage(trial))
+        trial["rolling"]["axis_dot"]=.8
+        self.assertFalse(valid_coverage(trial))
         section=dict(spokes=8,gain=.14,depth=.15,adjusted=310,maximum_px=.51,edge_min=.85,
                      edge_max=1.02,area_min=.49,mae=.06,prior_mae=.07,coverage=[.215,.216],
                      goal=[.214,.214],prior_coverage=[.25,.25])

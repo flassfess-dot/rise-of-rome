@@ -1,4 +1,4 @@
-"""Improve the silhouettes of an existing clean, unencumbered rig."""
+"""Improve the silhouettes of an existing clean rig preserving its fixed attachments."""
 import argparse
 import json
 import os
@@ -76,13 +76,15 @@ def run(unit,parent,version,steps,cap,queue=False):
     angle=rec["angle"]
     scale=seq.orbit.meters_per_pixel
     motion=motion_result(root,digest,seq.period)
+    kinds=[k for k,key in (("axle","rolling"),("basket","carried"),("feature","feature")) if geometry.get(key)]
     if (angle!=30 or not dense or dense["substeps"]!=16 or dense["peak"] or dense["rest"]
             or not motion or motion["partial"] or motion["hits"]
-            or any(t in meta for t in ("attachment","surface_patch","stride","retained"))
-            or any(geometry.get(t) for t in ("rolling","feature","carried","rowing"))
+            or "surface_patch" in meta or "stride" in meta or geometry.get("rowing")
+            or ("retained" in meta and kinds!=["feature"])
+            or kinds!=([meta["attachment"]["kind"]] if "attachment" in meta else [])
             or rec["registration"]!=json.loads(json.dumps(seq.manifest()))
             or rec["previous_hash"]!=sha(prev/"walk.glb")):
-        raise ValueError("Requires a clean corrected surface without rigid attachments")
+        raise ValueError("Requires a clean corrected surface with compatible tracks")
     mesh=load_surface(src,scale)
     skin=Skin.load(src/"skin.npz")
     with np.load(src/"correction.npz") as pack:
@@ -93,24 +95,38 @@ def run(unit,parent,version,steps,cap,queue=False):
                 or not np.array_equal(weights,schedule(seq.period,len(sh)))
                 or replay_error(src/"walk.glb",mesh,scale,old)>.008):
             raise ValueError("Parent animation mismatch")
+    plan=None
+    locked=None
+    if "attachment" in meta:
+        from refine_attachment import frozen_plan
+        plan=frozen_plan(seq,src,mesh,skin,sh,old,meta["attachment"],digest)
+        locked=plan["locked"]
+        tick(("fixed",plan["kind"],len(plan["rigid"]),len(locked)))
     history=[]
     def record(row):
         history.append(list(row))
         tick(row)
-    trial=relax(seq,mesh,skin,sh,meta["options"]["maximum"],record,steps,cap)
+    trial=relax(seq,mesh,skin,sh,meta["options"]["maximum"],record,steps,cap,locked=locked)
     torch.cuda.empty_cache()
     k=Kernels()
-    contact=(meta.get("interval") or {}).get("times",[])
+    contact=(meta.get("interval") or meta.get("coverage") or {}).get("times",[])
+    basket=plan is not None and plan["kind"]=="basket"
     t=windows(np.array(contact)[:,None],seq.period) if contact else []
     # Revert only vertices that create a new contact or exceed the local displacement budget.
     for attempt in range(6):
-        adjusted,points,bounds=guard(mesh,skin,trial,tick,gradual=True,reference=sh)
+        adjusted,points,bounds=guard(mesh,skin,trial,tick,gradual=True,reference=sh,locked=locked)
         shifts=np.linalg.norm(points-old,axis=2).max(0)
         deviation=float(shifts.max())
         if not np.isfinite(deviation) or not deviation>0.:raise ValueError("Invalid change")
         torch.cuda.empty_cache()
         hits=sweep(k,mesh,skin,adjusted,128)
-        if len(t):hits=np.vstack((hits,sweep(k,mesh,skin,adjusted,1024,times=t)))
+        local=sweep(k,mesh,skin,adjusted,1024,times=t) if len(t) else np.empty((0,3),int)
+        if basket:
+            from refine_impact import split_rigid
+            hits,whole=split_rigid(mesh,skin,adjusted,hits,plan["rigid"])
+            local,fine=split_rigid(mesh,skin,adjusted,local,plan["rigid"])
+            proof=dict(source=contact,check=[int(v)*8 for v in whole]+list(map(int,fine)))
+        hits=np.vstack((hits,local))
         if not len(hits) and deviation<=.5:break
         affected=np.union1d(mesh.faces[hits[:,1:]].ravel(),np.flatnonzero(shifts>.5))
         if attempt:
@@ -141,7 +157,22 @@ def run(unit,parent,version,steps,cap,queue=False):
     save(dest/"history.json",history)
     fit=dict(steps=steps,cap=cap,maximum_px=deviation,samples=seq.period*128,local=len(t),source=digest,
              output=sha(dest/"walk.glb"),views=32,period=seq.period,times=contact)
-    save(dest/"corrective.json",dict(parent=ref,guard=bounds,coverage=fit,
+    extra={}
+    if plan:
+        from refine_attachment import audit
+        item=audit(seq,src,prev,dest,mesh,skin,plan,adjusted)
+        fit["fixed"]=len(locked)
+        if basket:
+            from refine_impact import confirm_rigid
+            confirm_rigid(dest,unit.ms,dict(rigid_check=proof))
+            fit["rigid_check"]=proof
+        if plan["kind"]=="feature":
+            from refine_retain import changes
+            fit["line"]=changes(seq,src,dest)
+            if fit["line"]["lost"]:raise ValueError("Lost thin feature pixels")
+        extra["attachment"]=item
+        tick(("fixed after export",item["errors_px"]))
+    save(dest/"corrective.json",dict(parent=ref,guard=bounds,coverage=fit,**extra,
          replay_px=error,texture=settings,mean_px=float(np.linalg.norm(adjusted,axis=-1).mean()),
          **{k:meta[k] for k in ("split","options","knots","samples","selected_step")}))
     assess(unit,seq,native(ROOT),angle,rec["bind"],skin,prev,dest,tick,4,True)

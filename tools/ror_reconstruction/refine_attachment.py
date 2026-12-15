@@ -185,3 +185,34 @@ def audit(seq,src,prev,dest,mesh,skin,plan,shapes):
     return dict(kind=kind,joints=plan["joints"],counts=plan["counts"],rigid=len(plan["rigid"]),
                 locked=len(locked),frames=seq.period,errors_px=errors,maximum_px=0.,serialized=plan["serialized"],section=plan.get("section"),
                 source=sha(src/"walk.glb"),output=sha(dest/"walk.glb"))
+
+
+def frozen_groups(mesh,skin,shape,item):
+    """Previous fixed vertices are exactly zero in all shape keys. Keep any extra zeros too."""
+    groups=[component(mesh,skin,joint) for joint in item["joints"]]
+    rigid=np.unique(np.concatenate(groups))
+    locked=np.flatnonzero(~np.any(shape,axis=(0,2)))
+    if (shape.ndim!=3 or shape.shape[1:]!=mesh.vertices.shape or not len(shape)
+            or not np.isfinite(shape).all() or list(map(len,groups))!=item["counts"]
+            or len(rigid)!=item["rigid"] or len(rigid)!=sum(item["counts"])
+            or not 0<len(rigid)<=item["locked"]<=len(locked)<len(mesh.vertices)
+            or not np.all(np.isin(rigid,locked))):
+        raise ValueError("Rigid component or fixed controls changed")
+    return rigid,locked
+
+
+def frozen_plan(seq,src,mesh,skin,shape,points,item,digest):
+    """Recover the locked vertices from the validated corrected mesh, without renumbering."""
+    kind=item["kind"]
+    if (kind not in ("feature","axle","basket") or item["output"]!=digest or item["maximum_px"]!=0.
+            or item["frames"]!=seq.period or len(item["errors_px"])!=2 or not max(item["errors_px"])<=.008):
+        raise ValueError("Missing or stale attachment proof")
+    info=json.loads((src/(kind+".json")).read_bytes())
+    joints=["Wheel.R","Wheel.L"] if kind=="axle" else [info["joint"]]
+    if joints!=item["joints"] or info["meters_per_pixel"]!=seq.orbit.meters_per_pixel:
+        raise ValueError("Different attachment")
+    rigid,locked=frozen_groups(mesh,skin,shape,item)
+    if kind=="basket" and info["basket_vertices"]!=len(rigid):raise ValueError("Basket mismatch")
+    if kind=="feature" and info["vertices"]!=len(rigid):raise ValueError("Line mismatch")
+    return dict(kind=kind,info=info,positions=points[:,locked],vertices=mesh.vertices[locked],
+                joints=joints,counts=item["counts"],rigid=rigid,locked=locked,serialized=None)

@@ -378,13 +378,30 @@ def valid_coverage(candidate):
         n=candidate["samples"]//4
         contact=fit["times"]
         times={(t*8+i)%(1024*n) for t in contact for i in range(-108,109)}
+        if "attachment" in data:
+            item=data["attachment"]
+            if not (fit["fixed"]==item["locked"] and valid_attachment(candidate)):return False
+            if item["kind"]=="basket":
+                proof=fit["rigid_check"]
+                checked=proof["check"]
+                if (checked!=sorted(set(checked)) or proof["source"]!=contact or
+                        not {t*8 for t in contact}<=set(checked) or
+                        not all(isinstance(t,int) and 0<=t<1024*n for t in checked) or
+                        proof["blender"]!=[[t,0] for t in checked]):return False
+            elif "rigid_check" in fit:return False
+            if item["kind"]=="feature":
+                change=fit["line"]
+                if change["lost"]!=[] or not all(isinstance(change[k],int) and change[k]>=0
+                        for k in ("added","removed","gained")):return False
+            elif "line" in fit:return False
+        elif any(k in fit for k in ("fixed","rigid_check","line")):return False
         return (fit["source"]==data["parent"]["hash"] and fit["output"]==candidate["glb"]
                 and fit["source"]!=fit["output"] and fit["steps"]>0
                 and 0.<fit["cap"]<=.4 and 0.<fit["maximum_px"]<=.5
                 and fit["views"]==32 and fit["period"]==n and fit["samples"]==128*n
                 and fit["local"]==len(times) and contact==sorted(set(contact))
                 and all(0<=t<128*n for t in contact)
-                and not any(k in data for k in ("attachment","interval","surface_patch","stride")))
+                and not any(k in data for k in ("interval","surface_patch","stride","retained")))
     except (TypeError,KeyError,ValueError,ZeroDivisionError):
         return False
 
@@ -781,6 +798,7 @@ def build(versions,candidates=(),batch=None,snapshot=None,baseline=None,motion=F
             if z.get("coverage") and valid_coverage(x):
                 fit=z["coverage"]
                 note+=f' · Подгонка по 32 ракурсам, смещение до {fit["maximum_px"]:.3f} пикселя'
+                if fit.get("fixed"):note+=f' · Зафиксировано вершин с неизменной траекторией — {fit["fixed"]}'
                 record=root/"delta_v495"/name/"compare.json"
                 if record.is_file() and record.with_suffix(".png").is_file():
                     comparison=json.loads(record.read_bytes())
