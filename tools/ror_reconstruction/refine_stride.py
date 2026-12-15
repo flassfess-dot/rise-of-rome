@@ -85,13 +85,20 @@ def save_pose(source,target,scale,skin,track):
         if kind=="rotation":
             for t in range(1,len(buffer)):
                 if np.dot(buffer[t],buffer[t-1])<0:buffer[t]*=-1
-    for j in [track["joint"],*track["leg"]]:
+    if "controls" in track:
+        from refine_articulation import branch
+        rotations=channels=track["controls"]
+        branch(skin,channels)
+    else:
+        rotations=track["leg"]
+        channels=[track["joint"],*rotations]
+    for j in channels:
         parent=skin.parents[j]
         if parent<0:raise ValueError("Cannot change root")
         basis=orient[parent].T@skin.world[:,parent].transpose(0,2,1)
         rel=(basis@(skin.pos[:,j]-skin.pos[:,parent])[...,None])[...,0]
         write(j,"translation",rel*scale)
-        if j!=track["joint"]:
+        if j in rotations:
             rot=basis@skin.world[:,j]@orient[j]
             write(j,"rotation",Rotation.from_matrix(rot).as_quat())
     save_glb(tree,raw,target)

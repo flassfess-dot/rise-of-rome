@@ -51,6 +51,42 @@ def valid_fold(patch):
             and 0<=b["strain"]<=a["strain"] and b["reversals"]==0)
 
 
+def valid_hoof(patch,candidate):
+    """Check all measured heights, local coverage, deformation and motion along the loop."""
+    data=patch["hoof"]
+    a,b=data["before"],data["after"]
+    n=data["frames"]
+    controls=data["controls"]
+    merged=data["merged"]
+    if not (n>0 and n*4==candidate["samples"] and data["views"]==32 and data["radius"]==13
+            and len(data["reference"])==n and 8<=data["landmarks"]<=data["affected"]
+            and len(controls)==len(set(controls)) and 1<len(controls)<=32
+            and all(0<j<candidate["bones"] for j in controls)
+            and 0<data["weight_count"]<=data["affected"]<=.10*data["body_vertices"]
+            and 0<=data["weight_max"]<=.08 and 0<=data["interpolation_px"]<=.001
+            and len(merged)>0 and sum(r["vertices"] for r in merged)==patch["vertices"]
+            and patch["diameter_px"]==max(r["diameter_px"] for r in merged)<=8.
+            and all(0<r["vertices"]<=32 and 0<r["contacts"] and 0<=r["protected"]<=r["background"]
+                    and r["joint"] not in controls for r in merged)
+            and 0<data["replaced"]<=patch["background"] and 0<=data["retained"]
+            and data["replaced"]+data["retained"]==patch["protected"]
+            and 0<patch["crossings"]<data["contacts"] and patch["radius"]==6
+            and patch["protected"]<=patch["visible"]<=patch["footprints"]):
+        return False
+    for row in (a,b):
+        err=[abs(x-y) for x,y in zip(row["heights"],data["reference"])]
+        if (len(row["heights"])!=n or not abs(row["height_max"]-max(err))<.0001
+                or not abs(row["height_mae"]-sum(err)/n)<.0001
+                or not 0<row["hit"]<=row["union"]<=32*n*27**2
+                or row["iou"]!=row["hit"]/row["union"]):return False
+    return (0<=b["height_mae"]<=1. and b["height_mae"]<a["height_mae"]
+            and 0<=b["height_max"]<=2.5 and b["height_max"]<a["height_max"]
+            and 0<a["iou"]<b["iou"]<=1. and 0<a["compression"]<=b["compression"]<=b["stretch"]<=a["stretch"]
+            and 0<=b["strain"]<=a["strain"] and b["reversals"]==0 and b["area_ratio"]>.1
+            and 0<b["angular_step"]<90. and b["angular_step"]<a["angular_step"]
+            and 0<b["peak_speed"]<a["peak_speed"] and 0<b["peak_change"]<a["peak_change"])
+
+
 def valid_surface_patch(candidate):
     """Require the refitted neighbourhood to preserve every supported silhouette pixel."""
     data=candidate.get("corrective") or {}
@@ -59,7 +95,9 @@ def valid_surface_patch(candidate):
         patch=data["surface_patch"]
         a,b=patch["before"],patch["after"]
         frames=candidate["samples"]*8
-        if "fold" in patch:
+        if "hoof" in patch:
+            if "fold" in patch or "orientation" in patch or not valid_hoof(patch,candidate):return False
+        elif "fold" in patch:
             if "orientation" in patch or not valid_fold(patch):return False
         elif "orientation" in patch:
             if not valid_orientation(patch,candidate):return False
@@ -458,6 +496,10 @@ def build(versions,candidates=(),batch=None,snapshot=None,baseline=None):
                 patch=z["surface_patch"]
                 if "orientation" in patch:
                     note+=f' · Поворот детали с сохранением всех {patch["vertices"]} вершин'
+                if "hoof" in patch:
+                    hoof=patch["hoof"]
+                    note+=f' · Копыто, ошибка высоты до {hoof["before"]["height_max"]:.2f} → {hoof["after"]["height_max"]:.2f} px'
+                    note+=f' · IoU вокруг копыта {hoof["before"]["iou"]:.2%} → {hoof["after"]["iou"]:.2%}'
                 if "fold" in patch:
                     note+=f' · Исправлена складка · затронуто вершин {patch["fold"]["affected"]}'
                 if patch["protected"]:
