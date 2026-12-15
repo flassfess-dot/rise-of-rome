@@ -31,6 +31,10 @@ def sample(src,n,ms,steps,cache):
     if (src/"oars.json").is_file():
         from refine_rowing_audit import Rowing
         rowing=Rowing(src,rest,faces,topo)
+    drums=None
+    if (src/"drums.json").is_file():
+        from refine_drum_audit import Drums
+        drums=Drums(src,mesh,faces,welded)
     threshold=1.e-6
     base=len(intersecting_pairs(rest,faces,welded,threshold)[0])
     counts=[]
@@ -42,6 +46,7 @@ def sample(src,n,ms,steps,cache):
         p=coordinates(mesh.evaluated_get(deps))
         if not np.isfinite(p).all():raise ValueError("Nonfinite mesh")
         if corrective:replay.sample(k,p)
+        if drums is not None:drums.sample(p)
         if k==n*steps:
             error=float(np.linalg.norm(p-points[0],axis=1).max())
             if error>1.e-5:raise ValueError("Animation does not loop")
@@ -53,6 +58,7 @@ def sample(src,n,ms,steps,cache):
             points.append(p.astype(np.float32))
             contacts.append(np.unique(np.r_[a,b]))
     extra={"rowing":json.dumps(rowing.result())} if rowing is not None else {}
+    if drums is not None:extra["drums"]=json.dumps(drums.result())
     if corrective:extra["corrective"]=json.dumps(replay.result())
     np.savez(cache,**extra,points=points,faces=faces,uv=uv,contacts=np.concatenate(contacts),
              bounds=np.cumsum([0]+list(map(len,contacts))),counts=counts,rest=base,error=error)

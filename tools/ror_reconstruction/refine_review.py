@@ -66,6 +66,27 @@ def valid_binding(candidate):
         return False
 
 
+def valid_drums(accepted,candidate):
+    """Both the face pattern in renders and each physical shell must turn once."""
+    try:
+        data=candidate["drums"]
+        local=candidate["disc_match"]
+        dense=candidate["dense"]
+        audit=dense["drums"]
+        old,new=local["before"],local["after"]
+        return (local["source"]==data["source"] and local["source"]["turns"]==[1.]*4
+                and old["glb"]==accepted["glb"] and new["glb"]==dense["glb"]==candidate["glb"]
+                and new["speed"]==local["source"]["speed"] and len(new["mae"])==len(old["mae"])==4
+                and all(0<=a<b for a,b in zip(new["mae"],old["mae"]))
+                and dense["substeps"]==16 and audit["frames"]==candidate["samples"]*4+1
+                and len(audit["rotation"])==4 and audit["openings"]==[0]*4
+                and 0<=audit["rigid_error_px"]<=.001 and candidate["topology"]["rest_crossing_pairs"]==0
+                and clean_motion(candidate) and all(abs(x["turns"]-1.)<.0001 and x["axis"][0]>.9999
+                and 0<=x["max_step_error_deg"]<.01 for x in audit["rotation"]))
+    except (TypeError,KeyError,IndexError):
+        return False
+
+
 def regressions(accepted,candidate):
     """Compare measured results only when the reference and the checks coincide."""
     if accepted["reference"]!=candidate["reference"] or accepted["samples"]!=candidate["samples"]:
@@ -101,6 +122,8 @@ def regressions(accepted,candidate):
             not row["step_min_px"]>0. or not 0<=row["gap_max_px"]<=1. or
             audit["peak"] or candidate["topology"].get("rest_crossing_pairs",1)):
             flags.append("вёсла")
+    if (candidate.get("drums") is not None or accepted.get("drums") is not None) and not valid_drums(accepted,candidate):
+        flags.append("рисунок и вращение четырёх колёс")
     if accepted.get("wheels"):
         prior=accepted["wheels"]
         new=candidate.get("wheels")
@@ -244,11 +267,13 @@ def build(versions,candidates=(),batch=None,snapshot=None,baseline=None):
             data["dense"]=dense_result(root,r["hashes"]["walk.glb"],geometry["crossing_pairs"],
                                        data["topology"].get("rest_crossing_pairs"))
             data["corrective"]=load("corrective.json")
+            data["drums"]=load("drums.json")
+            data["disc_match"]=load("disc_match.json")
             data["binding"]=load("binding.json")
             data["isolated"]=load("isolated.json")
             data["replay"]=geometry.get("corrective")
             has_shells=any(x.get("substeps")==16 for x in data.get("islands") or [])
-            if (dense_queue or has_shells or data["oars"] or data["isolated"] or data["binding"] or data["corrective"] is not None) and (not data["dense"] or data["dense"]["substeps"]!=16):
+            if (dense_queue or has_shells or data["oars"] or data["isolated"] or data["binding"] or data["drums"] or data["corrective"] is not None) and (not data["dense"] or data["dense"]["substeps"]!=16):
                 print("Awaiting 16-way audit",folder,flush=True)
                 continue
             data.update(bones=geometry["bones"],controls=(folder/"controls.json").is_file())
@@ -320,6 +345,9 @@ def build(versions,candidates=(),batch=None,snapshot=None,baseline=None):
         if x["dense"]:
             z=x["dense"]
             note+=f' · <a href="{z["path"]}">Проверка между кадрами · {z["hits"]} из {z["samples"]} с пересечениями</a>'
+        if x.get("disc_match"):
+            z=x["disc_match"]
+            note+=f' · <a href="{base}disc_match.json">4 колеса · ошибка яркости {sum(z["before"]["mae"])/4:.2f} → {sum(z["after"]["mae"])/4:.2f}</a>'
         if x.get("binding"):
             z=x["binding"]
             note+=f' · <a href="{base}binding.json">Кость {z["joint"]} · сдвиг до {z["maximum_px"]:.3f} пикс. · сохранено {z["before"]["supported"]} пикс.</a>'

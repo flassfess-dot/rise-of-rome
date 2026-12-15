@@ -29,6 +29,7 @@ def verified(folder):
         return (all(sha(folder/f)==data["hashes"][f] for f in ("walk.glb","compare.mp4","scores.json","geometry.json"))
                 and (folder/"worst.png").is_file() and (folder/"old-worst.png").is_file()
                 and (not (folder/"feature.json").is_file() or (folder/"detail.json").is_file())
+                and (not (folder/"drums.json").is_file() or (folder/"disc_match.json").is_file())
                 and (not (folder/"axle.json").is_file() or ((folder/"wheels.json").is_file()
                      and "rolling" in json.loads((folder/"geometry.json").read_bytes())
                      and (data["name"]!="scythed_chariot" or (folder/"separation.json").is_file())))
@@ -115,7 +116,7 @@ def adaptive_flags(folder,name):
 
 
 def require_plain_surface(folder):
-    if any((folder/f).is_file() for f in ("oars.json","axle.json","feature.json","wheels.json","correction.npz","corrective.json")):
+    if any((folder/f).is_file() for f in ("oars.json","drums.json","axle.json","feature.json","wheels.json","correction.npz","corrective.json")):
         raise ValueError(f"{folder.name} needs a dedicated component solver")
 
 

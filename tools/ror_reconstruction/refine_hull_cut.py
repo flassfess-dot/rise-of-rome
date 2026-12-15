@@ -1,4 +1,4 @@
-"""Remove obsolete limbs from both sides of a registered ship hull."""
+"""Section a skinned surface, interpolate cut weights and seal plain YZ boundaries."""
 from dataclasses import replace
 import numpy as np
 from scipy import sparse
@@ -8,14 +8,16 @@ import trimesh
 from refine_fair import blend_weights
 
 
-def section(mesh,skin,radius=66.,slope=.76):
+def section(mesh,skin,radius=66.,slope=.76,*,margin=None,keep_all=False):
     v=np.asarray(mesh.vertices)
     f=np.asarray(mesh.faces)
-    margin=radius+slope*v[:,2]-np.abs(v[:,0])
+    if margin is None:margin=radius+slope*v[:,2]-np.abs(v[:,0])
+    if margin.shape!=(len(v),) or not np.isfinite(margin).all():raise ValueError("Invalid cutting field")
     inside=margin>0
     side=inside[f].sum(1)
     edges=mesh.edges_unique
     edges=edges[inside[edges[:,0]]!=inside[edges[:,1]]]
+    if not len(edges):raise ValueError("Section does not cut any edges")
     a,b=edges.T
     t=margin[a]/(margin[a]-margin[b])
     v=np.vstack([v,v[a]+t[:,None]*(v[b]-v[a])])
@@ -28,12 +30,13 @@ def section(mesh,skin,radius=66.,slope=.76):
             if inside[i]!=inside[j]:path.append(cut[min(i,j),max(i,j)])
         polys.append(path[:3])
         if len(path)==4:polys.append([path[0],path[2],path[3]])
-    f=np.vstack((f[side==3],np.array(polys).reshape(-1,3)))
-    edges=np.vstack((f[:,[0,1]],f[:,[1,2]],f[:,[2,0]]))
-    graph=sparse.csr_matrix((np.ones(len(edges)),edges.T),shape=(len(v),)*2)
-    _,labels=connected_components(graph,directed=False)
-    main=np.argmax(np.bincount(labels))
-    f=f[labels[f[:,0]]==main]
+    f=np.vstack((f[side==3],np.asarray(polys,dtype=np.int64).reshape(-1,3)))
+    if not keep_all:
+        edges=np.vstack((f[:,[0,1]],f[:,[1,2]],f[:,[2,0]]))
+        graph=sparse.csr_matrix((np.ones(len(edges)),edges.T),shape=(len(v),)*2)
+        _,labels=connected_components(graph,directed=False)
+        main=np.argmax(np.bincount(labels))
+        f=f[labels[f[:,0]]==main]
     original,inv=np.unique(f.reshape(-1),return_inverse=True)
     f=inv.reshape(-1,3)
     v=v[original]

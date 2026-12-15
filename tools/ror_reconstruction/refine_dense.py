@@ -72,6 +72,8 @@ def inspect(case,unit,steps):
                     loop_m=float(data["error"]),samples=len(counts),cache_hash=sha(file))
         if (src/"correction.npz").is_file():
             record["corrective"]=json.loads(str(data["corrective"]))
+        if (src/"drums.json").is_file():
+            record["drums"]=json.loads(str(data["drums"]))
         if (src/"oars.json").is_file():
             record["rowing"]=json.loads(str(data["rowing"]))
     print(record,flush=True)
