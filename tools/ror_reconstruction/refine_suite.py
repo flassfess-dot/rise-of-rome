@@ -98,7 +98,7 @@ def source_cases(version,cases,roster):
 
 def adaptive_flags(folder,name):
     """Use only the plain surface/limb solver. Dedicated components have their own constraints."""
-    if any((folder/f).is_file() for f in ("basket.json","feature.json","axle.json","wheels.json")):
+    if any((folder/f).is_file() for f in ("basket.json","feature.json","axle.json","wheels.json","oars.json")):
         raise ValueError(f"Use the component solver for {name}")
     bones=json.loads((folder/"geometry.json").read_bytes())["bones"]
     flags=["--debris","--mend","--settle"]
@@ -108,9 +108,19 @@ def adaptive_flags(folder,name):
     return flags
 
 
-def worker_command(src,version,name,steps,parent=None,folds=False,adaptive=False,dense=False):
+def require_plain_surface(folder):
+    if any((folder/f).is_file() for f in ("oars.json","axle.json","feature.json","wheels.json")):
+        raise ValueError(f"{folder.name} needs a dedicated component solver")
+
+
+def worker_command(src,version,name,steps,parent=None,folds=False,adaptive=False,dense=False,crease=False):
     base=[sys.executable,"-B"]
     if dense and (not parent or adaptive):raise ValueError("Dense mode needs a compatible continuation")
+    if crease:
+        if not dense or folds or steps<=0:raise ValueError("Invalid UV-preserving pass")
+        require_plain_surface(ROOT/"experiments"/parent/name)
+        return base+[str(src/"refine_crease.py"),"--version",version,"--steps",str(steps),
+                     "--queue",parent+"/"+name]
     if dense and (ROOT/"experiments"/parent/name/"basket.json").is_file():steps=0
     args=[name,"--version",version,"--steps",str(steps)]
     if adaptive and (not parent or not folds or steps<=0):raise ValueError("Invalid adaptive pass")
@@ -157,9 +167,9 @@ def refresh_gallery(folder):
     build(versions,candidates,batch=folder.name)
 
 
-def run(folder,units,src,steps,parents=None,folds=False,gallery=False,adaptive=False,dense=False):
+def run(folder,units,src,steps,parents=None,folds=False,gallery=False,adaptive=False,dense=False,crease=False):
     parents=parents or {}
-    status=dict(pid=os.getpid(),queue=units,done=[],failed=[],current="",version=folder.name,steps=steps,parents=parents,folds=folds,gallery=gallery,adaptive=adaptive,dense=dense)
+    status=dict(pid=os.getpid(),queue=units,done=[],failed=[],current="",version=folder.name,steps=steps,parents=parents,folds=folds,gallery=gallery,adaptive=adaptive,dense=dense,crease=crease)
     def update(msg):
         status.update(status=msg,time=datetime.now().isoformat(timespec="seconds"))
         save(folder/"status.json",status)
@@ -208,7 +218,7 @@ def run(folder,units,src,steps,parents=None,folds=False,gallery=False,adaptive=F
             continue
         dest.mkdir(exist_ok=True,parents=True)
         update("В работе")
-        argv=worker_command(src,folder.name,name,steps,parents.get(name),folds,adaptive,dense)
+        argv=worker_command(src,folder.name,name,steps,parents.get(name),folds,adaptive,dense,crease)
         with (dest/"run.log").open("ab") as log:
             result=subprocess.run(argv,stdin=subprocess.DEVNULL,stdout=log,stderr=subprocess.STDOUT,
                                   creationflags=subprocess.BELOW_NORMAL_PRIORITY_CLASS)
@@ -229,11 +239,15 @@ def main():
     parser.add_argument("--steps",default=330,type=int)
     parser.add_argument("--gallery",action="store_true",help="Rebuild the existing local review with this queue as a candidate")
     parser.add_argument("--dense",action="store_true",help="Refit and audit a continuation at 16 samples per interval")
+    parser.add_argument("--crease",action="store_true",help="Preserve the atlas coordinates and rig during a dense pass")
     parser.add_argument("--adaptive",action="store_true",help="Continue plain rigs with local topology repair and adaptive surface joints")
     parser.add_argument("--folds",action="store_true",help="Local correction of existing bindings in a continuation")
     parser.add_argument("--from-cases",nargs="+",default=[],metavar="VERSION/UNIT",
                         help="Continue from verified rigs in this order")
     args=parser.parse_args()
+    if args.crease:
+        if args.steps<=0 or args.folds:parser.error("--crease needs positive steps without --folds")
+        args.dense=True
     if args.dense and args.adaptive:parser.error("Use --dense or --adaptive in separate passes")
     if args.adaptive:
         if args.steps<=0:parser.error("--adaptive needs a positive step count")
@@ -263,7 +277,8 @@ def main():
                     previous=json.loads(plan.read_bytes())
                     if ((args.from_cases and args.from_cases!=previous["cases"]) or
                         args.steps!=previous["steps"] or args.folds!=previous.get("folds",False) or
-                        args.adaptive!=previous.get("adaptive",False) or args.dense!=previous.get("dense",False)):
+                        args.adaptive!=previous.get("adaptive",False) or args.dense!=previous.get("dense",False) or
+                        args.crease!=previous.get("crease",False)):
                         raise RuntimeError("The continuation plan changed. Use a new version.")
                 else:
                     if (folder/"source.json").exists():
@@ -273,16 +288,18 @@ def main():
                         if not verified(src) or not (src/"skin.npz").is_file():
                             raise RuntimeError(f"Incomplete source {v}/{name}")
                         if args.adaptive:adaptive_flags(src,name)
+                        if args.crease:require_plain_surface(src)
+                        if (src/"oars.json").is_file():raise RuntimeError("Use refine_rowing.py for a rowing rig")
                         if args.steps and not args.dense and (src/"basket.json").is_file():
                             raise RuntimeError("Use zero steps and --folds to preserve the basket")
-                    save(plan,dict(cases=args.from_cases,steps=args.steps,folds=args.folds,adaptive=args.adaptive,dense=args.dense))
+                    save(plan,dict(cases=args.from_cases,steps=args.steps,folds=args.folds,adaptive=args.adaptive,dense=args.dense,crease=args.crease))
             src=freeze(folder)
         env=dict(os.environ,PYTHONIOENCODING="utf-8",TMP=str(ROOT),TEMP=str(ROOT),
                  OPENBLAS_NUM_THREADS="1",OMP_NUM_THREADS="1",MKL_NUM_THREADS="1")
         with (folder/"queue.log").open("ab") as log:
             proc=subprocess.Popen([sys.executable,"-B",str(src/"refine_suite.py"),"run",
                                    "--version",args.version,"--steps",str(args.steps)]+(["--folds"] if args.folds else [])+
-                                   (["--dense"] if args.dense else [])+(["--adaptive"] if args.adaptive else [])+(["--gallery"] if args.gallery else []),
+                                   (["--dense"] if args.dense else [])+(["--crease"] if args.crease else [])+(["--adaptive"] if args.adaptive else [])+(["--gallery"] if args.gallery else []),
                                   creationflags=subprocess.CREATE_NO_WINDOW,
                                   stdin=subprocess.DEVNULL,stdout=log,stderr=subprocess.STDOUT,env=env)
         print(proc.pid,folder/"index.html")
@@ -311,11 +328,12 @@ def main():
             if plan.is_file():
                 config=json.loads(plan.read_bytes())
                 if (config["steps"]!=args.steps or config.get("folds",False)!=args.folds or
-                    config.get("adaptive",False)!=args.adaptive or config.get("dense",False)!=args.dense):
+                    config.get("adaptive",False)!=args.adaptive or config.get("dense",False)!=args.dense or
+                    config.get("crease",False)!=args.crease):
                     raise ValueError("Options differ from the saved plan")
                 parents=source_cases(folder.name,config["cases"],names)
                 ordered=list(parents)
-            run(folder,ordered,HERE,args.steps,parents,args.folds,args.gallery,args.adaptive,args.dense)
+            run(folder,ordered,HERE,args.steps,parents,args.folds,args.gallery,args.adaptive,args.dense,args.crease)
         finally:
             ctypes.windll.kernel32.SetThreadExecutionState(0x80000000)
 

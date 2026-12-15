@@ -1,6 +1,7 @@
 """Blender-only dense intersection audit with optional quarter-pose diagnostics."""
 from pathlib import Path
 import sys
+import json
 import bpy
 import numpy as np
 
@@ -22,6 +23,10 @@ def sample(src,n,ms,steps,cache):
     uv=uv.reshape(-1,2)[loops]
     uv[:,:,1]=1-uv[:,:,1]
     rest=coordinates(mesh)
+    rowing=None
+    if (src/"oars.json").is_file():
+        from refine_rowing_audit import Rowing
+        rowing=Rowing(src,rest,faces,topo)
     threshold=1.e-6
     base=len(intersecting_pairs(rest,faces,welded,threshold)[0])
     counts=[]
@@ -38,10 +43,12 @@ def sample(src,n,ms,steps,cache):
             break
         a,b=intersecting_pairs(p,faces,welded,threshold)
         counts.append(len(a))
+        if rowing is not None:rowing.sample(p)
         if k%(steps//4)==0:
             points.append(p.astype(np.float32))
             contacts.append(np.unique(np.r_[a,b]))
-    np.savez(cache,points=points,faces=faces,uv=uv,contacts=np.concatenate(contacts),
+    extra={"rowing":json.dumps(rowing.result())} if rowing is not None else {}
+    np.savez(cache,**extra,points=points,faces=faces,uv=uv,contacts=np.concatenate(contacts),
              bounds=np.cumsum([0]+list(map(len,contacts))),counts=counts,rest=base,error=error)
 
 

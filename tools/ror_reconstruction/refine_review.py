@@ -15,6 +15,10 @@ from night_worker import save,sha
 from night_batch import select
 
 
+def clean_motion(row):
+    return not row["peak_pairs"] and not (row.get("dense") or {}).get("peak",0)
+
+
 def regressions(accepted,candidate):
     """Compare measured results only when the reference and the checks coincide."""
     if accepted["reference"]!=candidate["reference"] or accepted["samples"]!=candidate["samples"]:
@@ -30,6 +34,16 @@ def regressions(accepted,candidate):
     if accepted.get("dense") and not accepted["dense"]["peak"] and (
             not candidate.get("dense") or candidate["dense"]["substeps"]<accepted["dense"]["substeps"]):
         flags.append("не хватает промежуточных проверок")
+    if accepted.get("oars") or candidate.get("oars"):
+        audit=candidate.get("dense") or {}
+        row=audit.get("rowing")
+        if (not candidate.get("oars") or not row or audit["substeps"]!=16 or
+            row["samples"]!=candidate["samples"]*4 or row["oars"]!=30 or
+            row["measurements"]!=row["samples"]*30 or
+            not 0<=row["line_error_px"]<=.001 or not 0<=row["plane_error_px"]<=.001 or
+            not row["step_min_px"]>0. or not 0<=row["gap_max_px"]<=1. or
+            audit["peak"] or candidate["topology"].get("rest_crossing_pairs",1)):
+            flags.append("вёсла")
     if accepted.get("wheels"):
         prior=accepted["wheels"]
         new=candidate.get("wheels")
@@ -116,6 +130,16 @@ def build(versions,candidates=(),batch=None,snapshot=None):
                       keys=r["registration"]["period"]*32,checks=r["checks"],
                       wheels=load("wheels.json"),detail=load("detail.json"),narrow=load("thin-region.json"),
                       separation=load("separation.json"),contacts=load("contacts.json"),islands=load("islands.json"))
+            data["oars"]=(folder/"oars.json").is_file()
+            thin=load("thin-previous.json")
+            if thin:
+                from refine_detail import reference
+                metric=thin["summary"]
+                prior,digest=reference(r,metric["reference"])
+                if (metric["hashes"]!=[digest,r["hashes"]["walk.glb"]] or sha(prior)!=digest
+                        or metric["frames"]!=data["keys"] or metric["unit"]!=key or metric["version"]!=version):
+                    raise ValueError(f"Different models for thin detail audit {folder}")
+                data["thin_previous"]=metric
             data["guided"]=any((folder/k).is_file() for k in ("guide.json","profile.json"))
             if (folder/"repair.json").is_file():data["repair"]=load("repair.json")["visibility"]["counts"]
             if "rest_crossing_pairs" not in data["topology"]:
@@ -132,7 +156,7 @@ def build(versions,candidates=(),batch=None,snapshot=None):
             geometry=load("geometry.json")
             data["dense"]=dense_result(root,r["hashes"]["walk.glb"],geometry["crossing_pairs"],
                                        data["topology"].get("rest_crossing_pairs"))
-            if dense_queue and (not data["dense"] or data["dense"]["substeps"]!=16):
+            if (dense_queue or data["oars"]) and (not data["dense"] or data["dense"]["substeps"]!=16):
                 print("Awaiting 16-way audit",folder,flush=True)
                 continue
             data.update(bones=geometry["bones"],controls=(folder/"controls.json").is_file())
@@ -165,6 +189,9 @@ def build(versions,candidates=(),batch=None,snapshot=None):
         if x["narrow"] and x["narrow"]["summary"]["pixels"]:
             z=x["narrow"]["summary"]
             note=f'Тонкие области · полнота {z["before"]:.1%} → {z["after"]:.1%}'
+        if x.get("thin_previous") and x["thin_previous"]["pixels"]:
+            z=x["thin_previous"]
+            note+=f' <a href="{base}thin-previous.json">Тонкие области от {html.escape(z["reference"])} · полнота {z["before"]:.1%} → {z["after"]:.1%}</a>'
         if x["detail"]:
             z=x["detail"]
             note=f'Тонкая линия · доля восстановленных пикселей {z["before"]["recall"]:.1%} → {z["after"]["recall"]:.1%}, IoU {z["after"]["iou"]:.1%}'
@@ -196,6 +223,10 @@ def build(versions,candidates=(),batch=None,snapshot=None):
         if x["dense"]:
             z=x["dense"]
             note+=f' · <a href="{z["path"]}">Проверка между кадрами · {z["hits"]} из {z["samples"]} с пересечениями</a>'
+        if x.get("oars") and (x.get("dense") or {}).get("rowing"):
+            z=x["dense"]["rowing"]
+            note+=f' · <a href="{base}oars.json">Вёсел {z["oars"]} · замеров {z["measurements"]}</a>'
+            note+=f' · макс. зазор у борта {z["gap_max_px"]:.2f} пикс. · изгиб до {z["line_error_px"]:.5f} пикс.'
         if x["islands"]:
             n=sum(bool(part["removed"]) for part in x["islands"])
             note+=f' <a href="{base}islands.json">Убрано фрагментов · {n} из {len(x["islands"])}</a>'
@@ -225,9 +256,9 @@ def build(versions,candidates=(),batch=None,snapshot=None):
     count=len(current)
     mean=sum(z["after"]["mean"] for z in current)/max(1,count)
     passing=sum(z["after"]["mean"]>=.99 for z in current)
-    clear_motion=sum(z["peak_pairs"]==0 for z in current)
+    clear_motion=sum(clean_motion(z) for z in current)
     bind_checked=sum("rest_crossing_pairs" in z["topology"] for z in current)
-    clear=sum(z["peak_pairs"]==0 and z["topology"].get("rest_crossing_pairs")==0 for z in current)
+    clear=sum(clean_motion(z) and z["topology"].get("rest_crossing_pairs")==0 for z in current)
     keys=sum(z["keys"] for z in current)
     keys_99=sum(z["after"]["keys_99"] for z in current)
     pending=sorted(wanted-set(order))
@@ -253,6 +284,7 @@ def build(versions,candidates=(),batch=None,snapshot=None):
                "carriers":"Переноска груза · с первой сборкой",
                "carrying91":"Носильщики · игровой спрайт и две версии шага",
                "contacts91":"Носильщики · пересечения подола в движении",
+               "rowing105":"Трирема · оригинал и две версии гребка с восьми сторон",
                "surfaces":"Движение и складки · с предыдущей версией",
                "difficult":"Сложные ракурсы · проверка после правок",
                "wheels":"Колесницы · с предыдущей версией"}.get(manifest.stem[5:],manifest.stem[5:])

@@ -17,12 +17,22 @@ def thin_region(mask,width=7):
     return mask & ~ndi.maximum_filter(core,size=width*2-1,mode="constant")
 
 
-def audit(version,name):
+def reference(report,prior,record=None):
+    if prior is None:return Path(report["baseline"])/"walk.glb",report["previous_hash"]
+    previous=output_folder(prior,report["name"])
+    if record is None:record=json.loads((previous/"report.json").read_bytes())
+    for key in ("name","registration","angle","previous_hash"):
+        if report[key]!=record[key]:raise ValueError("Mismatched reference: "+key)
+    return previous/"walk.glb",record["hashes"]["walk.glb"]
+
+
+def audit(version,name,prior=None):
     folder=output_folder(version,name)
     report=json.loads((folder/"report.json").read_bytes())
-    original=Path(report["baseline"])/"walk.glb"
+    if version==prior or name!=report["name"]:raise ValueError("Expected distinct versions of the same unit")
+    original,previous=reference(report,prior)
     current=folder/"walk.glb"
-    if sha(original)!=report["previous_hash"] or sha(current)!=report["hashes"]["walk.glb"]:
+    if sha(original)!=previous or sha(current)!=report["hashes"]["walk.glb"]:
         raise RuntimeError("GLB changed")
     seq=PixelCentre(discover(ASSETS)[name])
     if json.loads(json.dumps(seq.manifest()))!=report["registration"]:
@@ -43,8 +53,11 @@ def audit(version,name):
     summary=dict(unit=name,version=version,frames=len(scores),pixels=int(count),
                  before=float(a/count) if count else None,after=float(b/count) if count else None,
                  worst=worst.tolist())
+    if prior is not None:
+        summary.update(reference=prior,hashes=[previous,report["hashes"]["walk.glb"]])
     print(summary,flush=True)
-    save(folder/"thin-region.json",dict(summary=summary,width=7,
+    target="thin-previous.json" if prior is not None else "thin-region.json"
+    save(folder/target,dict(summary=summary,width=7,
          axes=["direction","phase","thin","hits_before","hits_after"],scores=scores))
 
 
@@ -52,5 +65,7 @@ if __name__=="__main__":
     throttle(2)
     parser=argparse.ArgumentParser()
     parser.add_argument("cases",nargs="+",help="version/unit")
-    for case in parser.parse_args().cases:
-        audit(*case.split("/"))
+    parser.add_argument("--prior",help="Earlier registered version for these units")
+    args=parser.parse_args()
+    for case in args.cases:
+        audit(*case.split("/"),prior=args.prior)
