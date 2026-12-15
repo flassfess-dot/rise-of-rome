@@ -100,6 +100,17 @@ class AttachmentTests(unittest.TestCase):
                      goal=[.214,.214],prior_coverage=[.25,.25])
         wheels["wheels"].update(profile_mae_after=.06,refined=dict(coverage=[.215,.216]))
         wheels["wheels"]["source"]["coverage"]=[.214,.214]
+        hoop=copy.deepcopy(wheels)
+        hoop["corrective"]["attachment"]["rim"]=dict(
+            fixed=[100,100],adjusted=414,maximum_px=.5,shift=[.3,-.4],fade=16,
+            edge_min=.78,edge_max=1.22,area_min=.84,body_error_px=.000001,
+            body_vertices=35335,mae=.06,prior=.07,coverage=[.215,.216])
+        self.assertTrue(valid_attachment(hoop))
+        for bad in (dict(fixed=[0,5]),dict(adjusted=300),dict(shift=[.5,.9]),
+                    dict(body_error_px=.002),dict(body_vertices=35336),dict(prior=.05)):
+            changed=copy.deepcopy(hoop)
+            changed["corrective"]["attachment"]["rim"].update(bad)
+            self.assertFalse(valid_attachment(changed))
         wheels["corrective"]["attachment"]["section"]=section
         self.assertTrue(valid_attachment(wheels))
         for bad in (dict(area_min=-.1),dict(prior_coverage=[.214,.25]),dict(prior_mae=.059),
@@ -120,6 +131,17 @@ class AttachmentTests(unittest.TestCase):
             self.assertIn("--queue",flags)
             self.assertGreater(float(flags[flags.index("--subdivide")+1]),1.)
         with self.assertRaises(ValueError):family_flags("chariot",False)
+
+    def test_shared_rim_shape(self):
+        from refine_rim import offset
+        center=np.array([5.,1.,-3.])
+        points=np.array([[0.,0.,0.],[2.,7.,0.],[1.,0.,-13.],[-1.,19.,0.],[0.,0.,-47.]])+center
+        now=offset(points,center,[.3,.4],12.)
+        np.testing.assert_array_equal(points[:2],now[:2])
+        np.testing.assert_allclose(now[2]-points[2],[0.,.15,.20])
+        np.testing.assert_allclose(now[3:]-points[3:],[[0.,.3,.4]]*2)
+        for shift in [[0.,0.],[1.,1.],[1.]]:
+            with self.assertRaises(ValueError):offset(points,center,shift,16.)
 
     def test_surface_shape(self):
         base=trimesh.creation.box()

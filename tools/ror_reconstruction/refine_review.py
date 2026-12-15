@@ -235,6 +235,23 @@ def valid_attachment(candidate):
                 and 0<=rounding["rounding_px"]<=.0001 and rounding["remaining"]==0):
             return False
         section=item.get("section")
+        rim=item.get("rim")
+        if rim is not None:
+            wheels=candidate["wheels"]
+            fixed=rim["fixed"]
+            coverage=rim["coverage"]
+            if not (section is None and kind=="axle" and len(fixed)==len(n)==2
+                    and all(0<a<b for a,b in zip(fixed,n))
+                    and 0<rim["adjusted"]==item["rigid"]-sum(fixed)
+                    and 0<rim["maximum_px"]<=1. and 10<=rim["fade"]<=24
+                    and len(rim["shift"])==2 and abs(sum(x*x for x in rim["shift"])-rim["maximum_px"]**2)<1.e-7
+                    and .70<=rim["edge_min"]<=rim["edge_max"]<=1.3 and rim["area_min"]>=.43
+                    and 0<=rim["body_error_px"]<=.0001
+                    and rim["body_vertices"]+item["rigid"]==candidate["topology"]["vertices_after_weld"]
+                    and 0<=wheels["profile_mae_after"]==rim["mae"]<rim["prior"]<=1.
+                    and wheels["refined"]["coverage"]==coverage and len(coverage)==2
+                    and all(abs(x-y)<=.004 for x,y in zip(coverage,wheels["source"]["coverage"],strict=True))):
+                return False
         if section is not None:
             wheels=candidate["wheels"]
             target=section["goal"]
@@ -436,6 +453,11 @@ def regressions(accepted,candidate):
         flags.append("рисунок и вращение четырёх колёс")
     if accepted.get("wheels"):
         prior=accepted["wheels"]
+        rim=item.get("rim") if isinstance(item,dict) else None
+        if rim is not None and (not isinstance(rim,dict) or
+                rim.get("prior_coverage")!=prior["refined"].get("coverage")
+                or rim.get("prior")!=prior["profile_mae_after"]):
+            flags.append("другой исходный профиль обода")
         section=item.get("section") if isinstance(item,dict) else None
         if section is not None and (not isinstance(section,dict)
                 or section.get("prior_coverage")!=prior["refined"].get("coverage")
