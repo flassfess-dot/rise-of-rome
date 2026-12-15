@@ -97,15 +97,27 @@ class Clip:
         return Image.fromarray(render(lib,projected,*self.raster,orbit.canvas_size))
 
 
-def draw(seq,d,t,nearest,models,counts):
+def detail_crop(path,orbit,angle,d):
+    """Fixed camera window around the full projected feature throughout the cycle."""
+    if path.ndim!=3 or path.shape[1:]!=(2,3) or not np.isfinite(path).all():
+        raise ValueError("Invalid contour endpoints")
+    xy=path.reshape(-1,3)@orbit.basis(d,angle)[:2].T+orbit.anchor
+    lo,hi=xy.min(0),xy.max(0)
+    x,y=np.rint(.5*(lo+hi)).astype(int)
+    pad=max(60,int(np.ceil(.5*(hi-lo).max()))+17)
+    return (x-pad,y-pad,x+pad,y+pad)
+
+
+def draw(seq,d,t,nearest,models,counts,crop=None):
     phase,sub=divmod(t,16)
     im=Image.new("RGB",(1440,640),"#0d1620")
     pen=ImageDraw.Draw(im)
-    pen.text((28,20),f"{seq.unit.name}   /   Шаг крупным планом","#eef3f6",font(27,True))
+    caption="Шаг крупным планом" if crop is None else "Тонкие детали"
+    pen.text((28,20),f"{seq.unit.name}   /   {caption}","#eef3f6",font(27,True))
     pen.text((1412,24),f"D{d:02}     /     Фаза {phase+1:02}  +  {sub:02}/16     /     Замедление ×16","#abd3e4",font(21),anchor="ra")
     pen.line((28,67,1412,67),"#344353")
     x,y=map(round,seq.orbit.anchor)
-    crop=(x-71,y-96,x+71,y+46)
+    if crop is None:crop=(x-71,y-96,x+71,y+46)
     for i,frame in enumerate([seq.frame(d,nearest),*models]):
         center=240+480*i
         pic=frame.crop(crop).resize((456,456),Image.Resampling.BICUBIC)
@@ -118,7 +130,7 @@ def draw(seq,d,t,nearest,models,counts):
     return im
 
 
-def slow(name,before,after,title,start,intervals,views):
+def slow(name,before,after,title,start,intervals,views,detail=False):
     root=ROOT/"experiments"
     label=reel_name(title,False)
     out=root/(label+".mp4")
@@ -130,6 +142,9 @@ def slow(name,before,after,title,start,intervals,views):
     for clip in clips:
         if (clip.report["registration"]!=json.loads(json.dumps(seq.manifest())) or
                 clip.report["angle"]!=clips[0].report["angle"]):raise ValueError("Camera mismatch")
+    if detail:
+        path=np.load(output_folder(after,name)/"line-fit.npy")
+        if len(path)!=seq.period:raise ValueError("Incomplete contour track")
     pairs=window(seq.period,start,intervals)
     samples=[[clip.pose(t) for t,_ in pairs] for clip in clips]
     cmd=["ffmpeg","-v","error","-y","-f","rawvideo","-pix_fmt","rgb24","-s","1440x640",
@@ -138,9 +153,10 @@ def slow(name,before,after,title,start,intervals,views):
          "-movflags","+faststart",str(tmp)]
     with subprocess.Popen(cmd,stdin=subprocess.PIPE,env=encoder_environment()) as stream:
         for d in views:
+            crop=detail_crop(path,seq.orbit,clips[1].report["angle"],d) if detail else None
             for i,(t,nearest) in enumerate(pairs):
                 pics=[clip.frame(lib,seq.orbit,poses[i],d) for clip,poses in zip(clips,samples)]
-                frame=draw(seq,d,t,nearest,pics,[clip.contacts[t] for clip in clips])
+                frame=draw(seq,d,t,nearest,pics,[clip.contacts[t] for clip in clips],crop)
                 stream.stdin.write(frame.tobytes())
         stream.stdin.close()
         if stream.wait():raise RuntimeError("Movie encoding failed")
@@ -148,7 +164,7 @@ def slow(name,before,after,title,start,intervals,views):
                   "-show_entries","stream=nb_read_frames","-of","csv=p=0",str(tmp)],text=True))
     if count!=len(pairs)*len(views):raise ValueError("Incomplete clip")
     tmp.replace(out)
-    save(out.with_suffix(".json"),dict(name=name,views=views,frames=count,fps=30,steps=16,pairs=pairs,
+    save(out.with_suffix(".json"),dict(name=name,views=views,frames=count,fps=30,steps=16,pairs=pairs,detail=detail,
          sha256=sha(out),sources=[c.digest for c in clips],contacts=[[c.contacts[t] for t,_ in pairs] for c in clips]))
     print(out,count)
 
@@ -162,5 +178,6 @@ if __name__=="__main__":
     parser.add_argument("--start",type=int,required=True,help="First zero-based phase")
     parser.add_argument("--intervals",type=int,default=3)
     parser.add_argument("--views",nargs="+",type=int,choices=range(32),default=[0,16,24,8])
+    parser.add_argument("--detail",action="store_true",help="Focus on the tracked narrow feature")
     throttle(2)
     slow(**vars(parser.parse_args()))

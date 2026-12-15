@@ -1,9 +1,10 @@
 import unittest
+from types import SimpleNamespace
 
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from refine_slow import Clip,window
+from refine_slow import Clip,window,detail_crop
 from rig_gltf import TO_GLTF
 
 
@@ -18,6 +19,15 @@ class SlowTests(unittest.TestCase):
         self.assertEqual(frames[-1],(16,1))
         for args in [(30,30,1),(30,-1,1),(30,2,0),(30,3,31)]:
             with self.assertRaises(ValueError):window(*args)
+
+    def test_feature_in_frame(self):
+        track=np.array([[[-97,5,0],[22,14,0]],[[29,-41,0],[75,51,0]]],float)
+        camera=SimpleNamespace(basis=lambda d,a:np.eye(3),anchor=[127.5,131.5])
+        x,y,u,v=detail_crop(track,camera,30.,19)
+        self.assertEqual(u-x,v-y)
+        xy=track[:,:,:2]+camera.anchor
+        self.assertTrue(((xy-[x,y])>=16).all() and (([u,v]-xy)>=16).all())
+        with self.assertRaises(ValueError):detail_crop(np.ones((4,3)),camera,30.,19)
 
     def test_midpoint_with_morph_and_moving_parent(self):
         sample=Clip.__new__(Clip)

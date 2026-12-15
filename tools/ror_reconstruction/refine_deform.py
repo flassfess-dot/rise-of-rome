@@ -14,7 +14,7 @@ from night_worker import save,sha,throttle
 from refine_color import refine,replace_atlas,samples
 from refine_correct import solve,schedule
 from refine_correct_glb import write_shapes
-from refine_dense import inspect,result as dense_result
+from refine_dense import inspect,rest_count,result as dense_result
 from refine_export import assess
 from refine_fit import Skin
 from refine_guard_correct import guard
@@ -44,7 +44,7 @@ def source(src,unit,resurface=False,turn=False):
     prev,_=previous(unit)
     if (rec["name"]!=unit.name or json.loads(json.dumps(seq.manifest()))!=rec["registration"]
             or sha(prev/"walk.glb")!=rec["previous_hash"]):raise ValueError("References changed")
-    rest=rec["topology"]["rest_crossing_pairs"] if turn else 0
+    rest=rest_count(ROOT/"experiments",rec["topology"],rec["hashes"]["walk.glb"]) if turn else 0
     dense=dense_result(ROOT/"experiments",rec["hashes"]["walk.glb"],geo["crossing_pairs"],rest)
     if not dense or dense["substeps"]!=16 or (dense["peak"] and not resurface):
         raise ValueError("Requires a clean 16-way audit")
@@ -52,7 +52,7 @@ def source(src,unit,resurface=False,turn=False):
     return rec,seq,prev
 
 
-def trial(unit,version,parent,options,split=None,queue=False,resurface=False,turn=False,fold=None,diagonals=None,stride=None,hoof=False):
+def trial(unit,version,parent,options,split=None,queue=False,resurface=False,turn=False,fold=None,diagonals=None,stride=None,hoof=False,rider=False):
     start=time.monotonic()
     name=unit.name
     def tick(v):print(name,round(time.monotonic()-start,1),v,flush=True)
@@ -63,10 +63,10 @@ def trial(unit,version,parent,options,split=None,queue=False,resurface=False,tur
         plan=json.loads((dest/"parent.json").read_bytes())
         if plan["version"]!=parent or plan["hash"]!=sha(src/"walk.glb"):raise ValueError("Different source on resume")
     if diagonals and fold is None:raise ValueError("Requires a fold repair")
-    if sum((turn,resurface,fold is not None,stride is not None,hoof))>1:raise ValueError("Choose only one patch method")
-    resurface=resurface or hoof or turn or fold is not None
+    if sum((turn,resurface,fold is not None,stride is not None,hoof,rider))>1:raise ValueError("Choose only one patch method")
+    resurface=resurface or rider or hoof or turn or fold is not None
     if (resurface or stride) and queue:raise ValueError("Refit requires independent validation")
-    report,seq,prev=source(src,unit,resurface or bool(stride),turn or bool(stride))
+    report,seq,prev=source(src,unit,resurface or bool(stride),turn or rider or bool(stride))
     scale=seq.orbit.meters_per_pixel
     angle=report["angle"]
     mesh=load_surface(src,scale)
@@ -79,7 +79,12 @@ def trial(unit,version,parent,options,split=None,queue=False,resurface=False,tur
     if resurface:
         from refine_resurface import extract,Anchors,footprint
         from refine_subdivide import write_split
-        if hoof:
+        if rider:
+            from refine_rider import refit
+            mesh,skin,detail=refit(seq,angle,mesh,skin,tick,src,report["bind"])
+            turned=mesh,skin
+            locked=detail["locked"]
+        elif hoof:
             from refine_hoof import refit
             from refine_stride import save_pose
             before,mesh,skin,detail=refit(seq,angle,mesh,skin,tick,src)
@@ -97,7 +102,8 @@ def trial(unit,version,parent,options,split=None,queue=False,resurface=False,tur
         else:
             mesh,skin,detail=extract(seq,angle,mesh,skin,tick)
             levels.append((mesh,skin,None))
-        if detail["pins"]:anchors=Anchors(seq,angle,detail["pins"])
+        pins=detail.get("fit_pins",detail["pins"])
+        if pins:anchors=Anchors(seq,angle,pins)
         torch.cuda.empty_cache()
     if stride:
         from refine_stride import refit,save_pose
@@ -121,7 +127,10 @@ def trial(unit,version,parent,options,split=None,queue=False,resurface=False,tur
     if anchors is not None and not turn:
         refine_patch=anchors.spread if diagonals else anchors.refine
         shapes=refine_patch(mesh,skin,shapes,options["maximum"],tick)
-    shapes,points,bounds=guard(mesh,skin,shapes,tick,gradual=bool(split_info or resurface or stride))
+    if rider:shapes[:,locked]=0.
+    shapes,points,bounds=guard(mesh,skin,shapes,tick,gradual=bool(split_info or resurface or stride),
+                               locked=locked if rider else None)
+    if rider and np.any(shapes[:,locked]):raise ValueError("Rigid component cannot deform")
     if anchors is not None:
         from refine_contours import gpu
         distances=anchors.distance(gpu(points))
@@ -159,6 +168,12 @@ def trial(unit,version,parent,options,split=None,queue=False,resurface=False,tur
         else:save_track(folder/"bind.glb",folder/"walk.glb",scale,turned[1],detail["track"])
         validate_parent(folder,*turned,scale)
         original=folder/"walk.glb"
+    if rider:
+        from refine_rider import bake_rig
+        folder=dest/"oriented"
+        bake_rig(seq,angle,report["bind"],folder,unit,*turned,detail)
+        validate_parent(folder,*turned,scale)
+        original=folder/"walk.glb"
     if levels:
         for index,(surface,rig,edges) in enumerate(levels):
             folder=dest/f"refined_{index}"
@@ -185,6 +200,9 @@ def trial(unit,version,parent,options,split=None,queue=False,resurface=False,tur
         extra["texture"]=dict(passes=90,diffusion=.045,anchor=.003,robust_floor=1.6)
     if resurface:
         audit=footprint(native(ROOT),seq,angle,src/"walk.glb",dest/"walk.glb",detail)
+        if rider:
+            from refine_rider import verify_rider
+            audit["rider"]=verify_rider(seq,src,dest,detail)
         if hoof:
             from refine_hoof import verify_hoof
             audit["hoof"]=verify_hoof(seq,angle,src/"walk.glb",dest/"walk.glb",detail)
@@ -208,6 +226,7 @@ def trial(unit,version,parent,options,split=None,queue=False,resurface=False,tur
 
 def main():
     parser=argparse.ArgumentParser()
+    parser.add_argument("--rider",action="store_true",help="Restore a missing rigid contour and separate the tail and leg")
     parser.add_argument("--hoof",action="store_true",help="Reconstruct a missed foreleg trajectory from multiple views")
     parser.add_argument("--stride",nargs=6,metavar=("SIDE","JOINT","X","Y","Z","SIGMA"),help="Separate an overlapping elbow and smooth a discontinuous knee")
     parser.add_argument("--diagonal",type=int,action="append",nargs=2,metavar=("I","J"),help="Flip a local pair of UV-continuous faces and rebalance skin weights")
@@ -236,7 +255,7 @@ def main():
     else:os.environ["CUDA_VISIBLE_DEVICES"]=device
     torch.set_num_threads(1)
     units=discover(ASSETS)
-    options={k:v for k,v in vars(args).items() if k not in ("version","cases","subdivide","tolerance","second","queue","resurface","turn","fold","diagonal","stride","hoof")}
+    options={k:v for k,v in vars(args).items() if k not in ("version","cases","subdivide","tolerance","second","queue","resurface","turn","fold","diagonal","stride","hoof","rider")}
     split=[] if args.subdivide is None else [dict(length=args.subdivide,tolerance=args.tolerance)]
     if args.second:
         if not split or args.tolerance+args.second[1]>.10:
@@ -244,7 +263,7 @@ def main():
         split.append(dict(length=args.second[0],tolerance=args.second[1]))
     for case in args.cases:
         parent,key=case.split("/")
-        trial(units[key],args.version,parent,options,split,args.queue,args.resurface,args.turn,args.fold,args.diagonal,args.stride,args.hoof)
+        trial(units[key],args.version,parent,options,split,args.queue,args.resurface,args.turn,args.fold,args.diagonal,args.stride,args.hoof,args.rider)
         torch.cuda.empty_cache()
 
 

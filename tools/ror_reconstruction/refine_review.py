@@ -87,6 +87,48 @@ def valid_hoof(patch,candidate):
             and 0<b["peak_speed"]<a["peak_speed"] and 0<b["peak_change"]<a["peak_change"])
 
 
+def valid_rider(patch,candidate):
+    """The recovered contour must survive skinning and stay attached at both ends."""
+    data=patch["rider"]
+    rest,cleanup=data["rest"],data["cleanup"]
+    band,part=data["narrow"],candidate["feature"]
+    a,b=band["before"],band["after"]
+    ends=part["cap_distances_px"]
+    pairs=part["pairs"]
+    count=candidate["samples"]
+    if not (data["views"]==32 and data["phases"]*4==count and patch["radius"]==6
+            and patch["protected"]<=patch["visible"]<=2*patch["footprints"]
+            and 0<patch["diameter_px"]<=8 and data["components"]==4
+            and data["before_contacts"]>patch["crossings"]>0
+            and data["retained"]+data["remainder"]==patch["protected"]
+            and 0<data["retained"] and 0<data["remainder"]
+            and 0<data["guide_count"]<data["affected"]<=.2*data["body_vertices"]
+            and 0<data["detail_count"]<data["body_vertices"]
+            and data["area_min"]>0 and data["after"]["reversals"]==0
+            and 0<rest["maximum_px"]<=.15 and rest["contacts"]>0 and rest["area_min"]>=.43
+            and .70<=rest["edge_min"]<=rest["edge_max"]<=1.30
+            and 0<=cleanup["maximum_px"]<=1. and 0<=cleanup["pairs"]<=4
+            and .25<data["radius"]==band["radius"]<1.
+            and 0<data["length"]<=data["target_length"]<=data["length"]+4.):
+        return False
+    if not (band==candidate["detail"] and 0<a["pixels"]==b["pixels"]
+            and a["hits"]<b["hits"] and b["recall"]>=.9 and a["iou"]<b["iou"]
+            and 0<=part["rigid_error_px"]<=.001 and part["max_pairs"]==[0,0,0]
+            and len(ends)==len(pairs)==count and all(pair==[0,0,0] for pair in pairs)
+            and all(len(dist)==2 and all(0<=v<=1. for v in dist) for dist in ends)
+            and part["cap_gap_px"]==max(max(dist) for dist in ends)):
+        return False
+    # Legacy detail reports store the ratio rather than a separate union counter.
+    for row in (a,b):
+        hits,total,iou=row["hits"],row["pixels"],row["iou"]
+        if not (0<=hits<=total and row["recall"]==hits/total and 0<=iou<=row["recall"]):return False
+        if hits:
+            if not iou or iou<hits/1.e12:return False
+            union=round(hits/iou)
+            if row.get("union",union)!=union or union<total or iou!=hits/union:return False
+    return True
+
+
 def valid_surface_patch(candidate):
     """Require the refitted neighbourhood to preserve every supported silhouette pixel."""
     data=candidate.get("corrective") or {}
@@ -95,7 +137,10 @@ def valid_surface_patch(candidate):
         patch=data["surface_patch"]
         a,b=patch["before"],patch["after"]
         frames=candidate["samples"]*8
-        if "hoof" in patch:
+        if "rider" in patch:
+            if (any(k in patch for k in ("hoof","fold","orientation")) or not valid_rider(patch,candidate)):
+                return False
+        elif "hoof" in patch:
             if "fold" in patch or "orientation" in patch or not valid_hoof(patch,candidate):return False
         elif "fold" in patch:
             if "orientation" in patch or not valid_fold(patch):return False
@@ -114,7 +159,7 @@ def valid_surface_patch(candidate):
             return False
         return all(r["common"]<=r["pixels"]<=r["union"] and r["iou"]==r["pixels"]/r["union"]
                    for r in (a,b))
-    except (TypeError,KeyError,IndexError,ZeroDivisionError):
+    except (TypeError,KeyError,IndexError,ValueError,ZeroDivisionError):
         return False
 
 
@@ -496,6 +541,8 @@ def build(versions,candidates=(),batch=None,snapshot=None,baseline=None):
                 patch=z["surface_patch"]
                 if "orientation" in patch:
                     note+=f' · Поворот детали с сохранением всех {patch["vertices"]} вершин'
+                if "rider" in patch:
+                    note+=f' · Восстановлены тонкий контур и движение задней ноги'
                 if "hoof" in patch:
                     hoof=patch["hoof"]
                     note+=f' · Копыто, ошибка высоты до {hoof["before"]["height_max"]:.2f} → {hoof["after"]["height_max"]:.2f} px'

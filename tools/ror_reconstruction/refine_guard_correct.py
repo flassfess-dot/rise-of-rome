@@ -74,7 +74,7 @@ def project_shape(shapes,field,base,weights,mesh_v,new,bad_faces,bad_edges):
 
 
 @torch.no_grad()
-def guard(mesh,skin,delta,tick,samples=16,gradual=False):
+def guard(mesh,skin,delta,tick,samples=16,gradual=False,locked=None):
     if samples!=16 or len(delta)>24:raise ValueError("Invalid corrective precision")
     k=Kernels()
     field=affine(skin,samples)
@@ -89,6 +89,7 @@ def guard(mesh,skin,delta,tick,samples=16,gradual=False):
     # Do not let a local displacement move the planted foot appreciably.
     contact=(base[:,:,2]-base[:,:,2].amin(1,keepdim=True)).amin(0)
     cap=.28+.72*(contact/4.).clamp(0,1)
+    if locked is not None:cap[locked]=0.
     if gradual:cap=torch.minimum(cap,shapes.norm(dim=2).max())
     shapes*=torch.clamp(cap[None,:,None]/shapes.norm(dim=2,keepdim=True).clamp_min(.001),max=1.)
     faded=torch.zeros(len(v),device=v.device)
