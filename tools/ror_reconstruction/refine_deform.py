@@ -56,7 +56,7 @@ def source(src,unit,resurface=False,turn=False,attached=False):
     return rec,seq,prev
 
 
-def trial(unit,version,parent,options,split=None,queue=False,resurface=False,turn=False,fold=None,diagonals=None,stride=None,hoof=False,rider=False,attached=False,rich=False,spokes=None,retain=None,impact=None,edges=None,prune=False,gap=None,radius=16):
+def trial(unit,version,parent,options,split=None,queue=False,resurface=False,turn=False,fold=None,diagonals=None,stride=None,hoof=False,rider=False,attached=False,rich=False,spokes=None,retain=None,impact=None,edges=None,prune=False,gap=None,radius=16,collapse=None):
     start=time.monotonic()
     name=unit.name
     def tick(v):print(name,round(time.monotonic()-start,1),v,flush=True)
@@ -70,6 +70,7 @@ def trial(unit,version,parent,options,split=None,queue=False,resurface=False,tur
     if gap is not None and (not impact or prune or not 1.e-5<=gap<=.02):
         raise ValueError("Provide a small separation for an interval repair")
     if prune and (not impact or edges):raise ValueError("Prune only a standalone contact shell")
+    if collapse and (not impact or attached or prune or gap):raise ValueError("Requires a plain local contact")
     if edges and not impact:raise ValueError("Turn edges only for intermediate contacts")
     if retain and (not attached or spokes or queue):raise ValueError('Retain a detail in attached mode, outside the queue')
     if spokes and not attached:raise ValueError("Adjust spokes in attached mode")
@@ -159,8 +160,9 @@ def trial(unit,version,parent,options,split=None,queue=False,resurface=False,tur
         from refine_impact import refit
         prior=output_folder(impact,name)
         initial,history,best,digest=resume(seq,src,prior,mesh,skin,options,split_info,contacts=True)
+        before_contact=mesh
         mesh,skin,initial,shapes,interval,times=refit(mesh,skin,initial,options["maximum"],edges,tick,seq if prune else None,gap=gap,radius=radius,
-                                                          rigid=plan["rigid"] if attached else None)
+                                                          rigid=plan["rigid"] if attached else None,collapse=collapse)
         if prune:
             from refine_subdivide import write_split
             levels.append((mesh,skin,None))
@@ -238,7 +240,15 @@ def trial(unit,version,parent,options,split=None,queue=False,resurface=False,tur
             write_split(original,folder/"walk.glb",scale,surface,rig,inserted_edges)
             validate_parent(folder,surface,rig,scale)
             original=folder/"walk.glb"
-    if edges:
+    if collapse:
+        from refine_subdivide import write_split
+        folder=dest/"contracted"
+        folder.mkdir()
+        write_split(original,folder/"walk.glb",scale,mesh,skin,None,swaps=interval["turns"],
+                    contraction=(before_contact,interval.pop("_mapping")))
+        validate_parent(folder,mesh,skin,scale)
+        original=folder/"walk.glb"
+    elif edges:
         from refine_impact import write_turns
         folder=dest/"retriangulated"
         folder.mkdir()
@@ -313,6 +323,7 @@ def main():
     parser.add_argument("--prune-contact",action="store_true",help="Require proof of zero unique coverage before removing a tiny colliding shell")
     parser.add_argument("--gap-radius",type=int,default=16,help="Local sampling radius in 1/1024 of a key interval")
     parser.add_argument("--gap",type=float,help="Fit minimum local changes with a target separation in source pixels")
+    parser.add_argument("--collapse",type=int,action="append",nargs=2,metavar=("I","J"),help="Contract a short edge at a confirmed transient contact")
     parser.add_argument("--impact",metavar="VERSION",help="Reopen a checked solve for contacts between ordinary sample times")
     parser.add_argument("--edge",dest="edges",type=int,action="append",nargs=2,metavar=("I","J"),help="Swap a UV-continuous diagonal in the refined mesh")
     parser.add_argument("--retain",metavar="VERSION",help="Ease moving supports lost in a checked correction of this same parent")
@@ -348,7 +359,7 @@ def main():
     else:os.environ["CUDA_VISIBLE_DEVICES"]=device
     torch.set_num_threads(1)
     units=discover(ASSETS)
-    options={k:v for k,v in vars(args).items() if k not in ("version","cases","subdivide","tolerance","second","queue","resurface","turn","fold","diagonal","stride","hoof","rider","attached","rich","spokes","retain","impact","edges","prune_contact","gap","gap_radius")}
+    options={k:v for k,v in vars(args).items() if k not in ("version","cases","subdivide","tolerance","second","queue","resurface","turn","fold","diagonal","stride","hoof","rider","attached","rich","spokes","retain","impact","edges","prune_contact","gap","gap_radius","collapse")}
     split=[] if args.subdivide is None else [dict(length=args.subdivide,tolerance=args.tolerance)]
     if args.second:
         if not split or args.tolerance+args.second[1]>.10:
@@ -356,7 +367,7 @@ def main():
         split.append(dict(length=args.second[0],tolerance=args.second[1]))
     for case in args.cases:
         parent,key=case.split("/")
-        trial(units[key],args.version,parent,options,split,args.queue,args.resurface,args.turn,args.fold,args.diagonal,args.stride,args.hoof,args.rider,args.attached,args.rich,args.spokes,args.retain,args.impact,args.edges,args.prune_contact,args.gap,args.gap_radius)
+        trial(units[key],args.version,parent,options,split,args.queue,args.resurface,args.turn,args.fold,args.diagonal,args.stride,args.hoof,args.rider,args.attached,args.rich,args.spokes,args.retain,args.impact,args.edges,args.prune_contact,args.gap,args.gap_radius,args.collapse)
         torch.cuda.empty_cache()
 
 

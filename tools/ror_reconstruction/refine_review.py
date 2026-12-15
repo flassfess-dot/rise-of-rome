@@ -302,6 +302,29 @@ def valid_interval(candidate):
         times=row["times"]
         n=row["samples"]
         shell=row.get("shell")
+        reduction=row.get("contraction")
+        region=row.get("fold_region")
+        if reduction is not None:
+            topology=candidate["topology"]
+            movement=reduction["edges"]
+            nvert=topology["vertices_after_weld"]
+            nf=topology["faces"]
+            ends=[edge[k] for edge in movement for k in ("source","target")]
+            if (not 1<=len(movement)<=4 or shell or region or row["post_turn"] or
+                    "gap" in row or data.get("attachment") or not .9<=reduction["normal_min"]<=1.00001
+                    or any(not 0<edge["length"]<=2. for edge in movement)
+                    or reduction["vertices_after"]!=nvert or reduction["vertices_before"]!=nvert+len(movement)
+                    or reduction["faces_after"]!=nf or reduction["faces_before"]!=nf+2*len(movement)
+                    or reduction["components"]!=len(topology["component_vertices"])
+                    or 2*reduction["euler"]!=2*nvert-nf or len(ends)!=len(set(ends))
+                    or not 0<=min(ends)<=max(ends)<reduction["vertices_before"]):return False
+        if region is not None:
+            if (shell or not row["turns"] or row["post_turn"] or "gap" in row or data.get("attachment")
+                    or region["source"]!=row["hash"] or region["output"]!=candidate["glb"]
+                    or data["parent"]!=dict(hash=row["hash"],version=row["solve"])
+                    or region["footprints"]!=candidate["samples"]*8 or region["lost"]!=[]
+                    or not 0<=region["protected"]<=5 or not region["before"]["iou"]<=region["after"]["iou"]<=1.
+                    or not 0<region["vertices"]<=8 or region["radius"]!=6):return False
         if ("gap" in row or "radius" in row) and (shell or not 1.e-5<=row["gap"]<=.02
                 or not isinstance(row["radius"],int) or not 1<=row["radius"]<=192):return False
         if shell is not None:
@@ -320,8 +343,8 @@ def valid_interval(candidate):
                 and times==sorted(set(times)) and 0<=times[0]<=times[-1]<n
                 and row["after"]==row["local_after"]==0 and 0<=row["maximum_px"]<=.5
                 and 0<=row["vertices"]<candidate["topology"]["vertices_after_weld"]
-                and (row["vertices"]>0)==(row["maximum_px"]>0.) and (row["vertices"] or row["turns"] or shell)
-                and bool(row["turns"] or shell)==(row["post_turn"]<row["before"])):
+                and (row["vertices"]>0)==(row["maximum_px"]>0.) and (row["vertices"] or row["turns"] or shell or reduction)
+                and bool(row["turns"] or shell or reduction)==(row["post_turn"]<row["before"])):
             return False
         rigid=row.get("rigid_check")
         if rigid is not None:
@@ -346,12 +369,32 @@ def valid_interval(candidate):
         return False
 
 
+def valid_coverage(candidate):
+    """Local tuning must be tied to the input spline, the export and the phase count."""
+    data=candidate.get("corrective") or {}
+    if "coverage" not in data:return True
+    try:
+        fit=data["coverage"]
+        n=candidate["samples"]//4
+        contact=fit["times"]
+        times={(t*8+i)%(1024*n) for t in contact for i in range(-108,109)}
+        return (fit["source"]==data["parent"]["hash"] and fit["output"]==candidate["glb"]
+                and fit["source"]!=fit["output"] and fit["steps"]>0
+                and 0.<fit["cap"]<=.4 and 0.<fit["maximum_px"]<=.5
+                and fit["views"]==32 and fit["period"]==n and fit["samples"]==128*n
+                and fit["local"]==len(times) and contact==sorted(set(contact))
+                and all(0<=t<128*n for t in contact)
+                and not any(k in data for k in ("attachment","interval","surface_patch","stride")))
+    except (TypeError,KeyError,ValueError,ZeroDivisionError):
+        return False
+
+
 def valid_correction(candidate):
     """Both replays must independently reproduce the same bounded cyclic controls."""
     data=candidate.get("corrective") or {}
     dense=candidate.get("dense") or {}
     count=candidate["samples"]
-    if not valid_interval(candidate):return False
+    if not valid_interval(candidate) or not valid_coverage(candidate):return False
     if not valid_surface_patch(candidate) or not valid_stride(candidate) or not valid_attachment(candidate):return False
     try:
         last=data["guard"][-1]
@@ -441,6 +484,9 @@ def regressions(accepted,candidate):
         flags.append("остаточный контакт")
     if candidate.get("corrective") is not None and not valid_correction(candidate):
         flags.append("контроль формы шага")
+    interval=(candidate.get("corrective") or {}).get("interval") or {}
+    if isinstance(interval,dict) and interval.get("fold_region") and interval.get("hash")!=accepted.get("glb"):
+        flags.append("другая исходная складка")
     patch=(candidate.get("corrective") or {}).get("surface_patch")
     if patch and (not isinstance(patch,dict) or patch.get("source")!=accepted.get("glb")):
         flags.append("другая исходная поверхность")
@@ -732,6 +778,14 @@ def build(versions,candidates=(),batch=None,snapshot=None,baseline=None,motion=F
                 if item.get("section"):
                     s=item["section"]
                     note+=f' · ошибка профиля спиц {s["prior_mae"]:.4f} → {s["mae"]:.4f}'
+            if z.get("coverage") and valid_coverage(x):
+                fit=z["coverage"]
+                note+=f' · Подгонка по 32 ракурсам, смещение до {fit["maximum_px"]:.3f} пикселя'
+                record=root/"delta_v495"/name/"compare.json"
+                if record.is_file() and record.with_suffix(".png").is_file():
+                    comparison=json.loads(record.read_bytes())
+                    if comparison.get("hashes",[None])[-1]==x["glb"]:
+                        note+=f' · <a href="delta_v495/{name}/compare.png">Сравнение с предыдущей сборкой в фазе {comparison["frame"]+1}</a>'
             if isinstance(z.get("surface_patch"),dict) and valid_surface_patch(x):
                 patch=z["surface_patch"]
                 if "orientation" in patch:
@@ -835,7 +889,9 @@ def build(versions,candidates=(),batch=None,snapshot=None,baseline=None,motion=F
         film=manifest.with_suffix(".mp4")
         reel=json.loads(manifest.read_bytes())
         if not film.is_file() or sha(film)!=reel["sha256"]:continue
-        title={"folds465":"Носильщики, собиратель и пехотинец · восемь направлений, спрайт и два экспорта",
+        title={"support495":"Слон, дровосек и носильщик камня · подгонка контура дровосека по 32 ракурсам",
+               "intervals480":"Слон, дровосек и носильщик камня · восемь направлений, спрайт и два экспорта",
+               "folds465":"Носильщики, собиратель и пехотинец · восемь направлений, спрайт и два экспорта",
                "team421":"Парная упряжка и рыбак · восемь направлений, спрайт и два экспорта",
                "rims416":"Две колесницы и фаланга · восемь направлений, спрайт и два экспорта",
                "rim407":"Смещение обода · полный оборот с шести сторон",
@@ -860,7 +916,7 @@ def build(versions,candidates=(),batch=None,snapshot=None,baseline=None,motion=F
                "surfaces":"Движение и складки · с предыдущей версией",
                "difficult":"Сложные ракурсы · проверка после правок",
                "wheels":"Колесницы · с предыдущей версией"}.get(manifest.stem[5:],manifest.stem[5:])
-        if manifest.stem in ("reel_sweep375","reel_rims416","reel_team421","reel_folds465"):
+        if manifest.stem in ("reel_sweep375","reel_rims416","reel_team421","reel_folds465","reel_intervals480","reel_support495"):
             markers=[]
             seen=set()
             for item in reel["chapters"]:

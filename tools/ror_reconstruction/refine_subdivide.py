@@ -162,7 +162,7 @@ def split_uv(out,pairs,weld,faces,uv):
     return full,f,np.vstack([uv,uv[ends].mean(1)])
 
 
-def write_split(src,dest,scale,out,rig,pairs,swaps=None):
+def write_split(src,dest,scale,out,rig,pairs,swaps=None,contraction=None):
     from scipy.spatial import cKDTree
     from rig_gltf import TO_GLTF,TYPES,accessor,read_glb,save_glb
     tree,raw=read_glb(src)
@@ -176,7 +176,11 @@ def write_split(src,dest,scale,out,rig,pairs,swaps=None):
     original_uv=accessor(tree,raw,a["TEXCOORD_0"])
     n=len(out.vertices)-(len(pairs) if pairs is not None else 0)
     dist,weld=cKDTree(out.vertices[:n]).query(old)
-    if pairs is None:
+    if contraction is not None:
+        from refine_contract import chart
+        if pairs is not None:raise ValueError("Cannot split and contract in a single UV pass")
+        full,f,uv=chart(*contraction,out,old,faces,original_uv,swaps)
+    elif pairs is None:
         # A removal pass only drops complete shells. Preserve all UV duplicates.
         keep=dist<=.0004
         if not keep.any() or len(np.unique(weld[keep]))!=n or keep.all():raise ValueError("Invalid subset")

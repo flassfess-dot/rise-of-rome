@@ -297,3 +297,41 @@ extern "C" __global__ void ray_conflict(const int* rays,const float* cams,const 
     }
     if(!i)conflicts[index]=values[0];
 }
+
+// For a pixel whose coverage changed, mark every contributing face in
+// the pose where that pixel was covered. Marks refer to actual raster samples.
+extern "C" __global__ void coverage_changes(const P* uv,const int* faces,
+    const unsigned* covered,const unsigned* other,const float* sdf,
+    int* changes,int n,int nf,int s,int new_pose) {
+    int i=blockDim.x*blockIdx.x+threadIdx.x;
+    if(i>=nf)return;
+    int j=blockIdx.z*gridDim.y+blockIdx.y;
+    uv+=j*n;
+    covered+=j*s*s;
+    other+=j*s*s;
+    sdf+=j*s*s;
+    faces+=i*3;
+    changes+=blockIdx.z*n;
+    int mask=0;
+    P a=uv[faces[0]],b=uv[faces[1]],c=uv[faces[2]];
+    float det=cross2(b-a,c-a);
+    if(fabsf(det)<1e-8f)return;
+    int x0=max(0,(int)ceilf(fminf(a.x,fminf(b.x,c.x))));
+    int x1=min(s-1,(int)floorf(fmaxf(a.x,fmaxf(b.x,c.x))));
+    int y0=max(0,(int)ceilf(fminf(a.y,fminf(b.y,c.y))));
+    int y1=min(s-1,(int)floorf(fmaxf(a.y,fmaxf(b.y,c.y))));
+    b=b-a;c=c-a;
+    for(int y=y0;y<=y1;y++)for(int x=x0;x<=x1;x++){
+        int pixel=y*s+x;
+        if(!covered[pixel]||other[pixel]) continue;
+        P q={x-a.x,y-a.y,0.f};
+        float u=cross2(q,c)/det,v=cross2(b,q)/det;
+        if(u>=-1e-5f&&v>=-1e-5f&&u+v<=1.00001f)
+            mask|=((sdf[pixel]<0.f)==(new_pose!=0))?1:2;
+    }
+    if(mask){
+        atomicOr(changes+faces[0],mask);
+        atomicOr(changes+faces[1],mask);
+        atomicOr(changes+faces[2],mask);
+    }
+}

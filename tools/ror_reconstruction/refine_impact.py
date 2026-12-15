@@ -215,7 +215,7 @@ def split_rigid(mesh,skin,shape,hits,rigid):
     return hits[~internal],np.unique(hits[internal,0]).tolist()
 
 
-def refit(mesh,skin,shape,maximum,edges,tick,prune=None,gap=None,radius=16,rigid=None):
+def refit(mesh,skin,shape,maximum,edges,tick,prune=None,gap=None,radius=16,rigid=None,collapse=None):
     from refine_relax import retriangulate
     k=Kernels()
     linear=sample_field(skin,128)
@@ -230,6 +230,9 @@ def refit(mesh,skin,shape,maximum,edges,tick,prune=None,gap=None,radius=16,rigid
         if not len(seed):raise ValueError("No body contact")
     if len(times)>3500:raise ValueError("Too many contact intervals")
     swaps=[]
+    if collapse and (prune is not None or rigid is not None or gap):
+        raise ValueError("Only plain local replacements")
+    source=mesh
     shell=None
     remaining=seed
     if prune is not None:
@@ -238,8 +241,14 @@ def refit(mesh,skin,shape,maximum,edges,tick,prune=None,gap=None,radius=16,rigid
         remaining=sweep(k,mesh,skin,shape,128,linear)
         tick(("shell",shell,len(remaining)))
         if len(remaining):raise ValueError("Contact persists outside the removed component")
-    if edges:
-        mesh,swaps=retriangulate(mesh,edges)
+    if edges:mesh,swaps=retriangulate(mesh,edges)
+    if collapse:
+        from refine_contract import contract
+        contact_ids=np.unique(source.faces[seed[:,1:]])
+        if any(a not in contact_ids for a,b in collapse):raise ValueError("Collapse outside contact")
+        mesh,skin,shape,reduction,mapping=contract(mesh,skin,shape,collapse)
+        tick(("collapsed",reduction))
+    if edges or collapse:
         remaining=sweep(k,mesh,skin,shape,128,linear)
         if rigid is not None:
             remaining,_=split_rigid(mesh,skin,shape,remaining,rigid)
@@ -260,6 +269,9 @@ def refit(mesh,skin,shape,maximum,edges,tick,prune=None,gap=None,radius=16,rigid
     info=dict(samples=128*len(skin.world),before=len(seed),post_turn=len(remaining),
               steps=128,local_steps=1024,local_samples=len(times),turns=swaps,
               times=np.unique(seed[:,0]).tolist())
+    if collapse:
+        info["contraction"]=reduction
+        info["_mapping"]=mapping
     if gap is not None:info.update(gap=gap,radius=radius)
     if shell:info["shell"]=shell
     if rigid is not None:info["rigid_check"]=dict(source=np.unique(initial[:,0]).tolist(),check=[])

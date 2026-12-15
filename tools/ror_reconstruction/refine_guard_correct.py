@@ -74,7 +74,7 @@ def project_shape(shapes,field,base,weights,mesh_v,new,bad_faces,bad_edges):
 
 
 @torch.no_grad()
-def guard(mesh,skin,delta,tick,samples=16,gradual=False,locked=None):
+def guard(mesh,skin,delta,tick,samples=16,gradual=False,locked=None,reference=None):
     if samples!=16 or len(delta)>24:raise ValueError("Invalid corrective precision")
     k=Kernels()
     field=affine(skin,samples)
@@ -92,6 +92,8 @@ def guard(mesh,skin,delta,tick,samples=16,gradual=False,locked=None):
     if locked is not None:cap[locked]=0.
     if gradual:cap=torch.minimum(cap,shapes.norm(dim=2).max())
     shapes*=torch.clamp(cap[None,:,None]/shapes.norm(dim=2,keepdim=True).clamp_min(.001),max=1.)
+    anchor=None if reference is None else gpu(reference)
+    if anchor is not None and (not gradual or anchor.shape!=shapes.shape):raise ValueError("Check reference controls")
     faded=torch.zeros(len(v),device=v.device)
     history=[]
     for it in range(36 if gradual else 10):
@@ -139,8 +141,14 @@ def guard(mesh,skin,delta,tick,samples=16,gradual=False,locked=None):
         if gradual and it<11:
             project_shape(shapes,field,base,weights,v,xyz,bad_faces,bad_edges)
             shapes[:,second>.65]*=.92
-            if len(pairs):shapes[:,faces[pairs[:,1:]].flatten()]*=.83
+            if len(pairs):
+                impacted=faces[pairs[:,1:]].flatten().unique()
+                if anchor is not None:shapes[:,impacted]=anchor[:,impacted]
+                else:shapes[:,impacted]*=.83
             shapes*=torch.clamp(cap[None,:,None]/shapes.norm(dim=2,keepdim=True).clamp_min(.001),max=1.)
+            continue
+        if anchor is not None:
+            shapes[:,bad]=anchor[:,bad]
             continue
         radius=bad.clone()
         factor=torch.ones_like(faded)
