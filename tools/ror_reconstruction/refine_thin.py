@@ -193,6 +193,19 @@ def add_line(mesh,skin,track,pose,radius):
     return trimesh.util.concatenate([mesh,detail]),skin
 
 
+def detail_region(original,start,end):
+    """Same narrow evaluation region for fitting, scoring and retention checks."""
+    axis=end-start
+    length=np.linalg.norm(axis)
+    if length<25:return np.zeros_like(original,dtype=bool)
+    yy,xx=np.indices(original.shape)
+    u,v=xx-start[0],yy-start[1]
+    along=(u*axis[0]+v*axis[1])/length
+    across=(u*axis[1]-v*axis[0])/length
+    wide=ndi.binary_opening(original,structure=np.ones((3,3)))
+    return (np.abs(across)<1.9)&(along>3)&(along<length-3)&~ndi.maximum_filter(wide,size=5)
+
+
 def evaluate(lib,seq,track,previous,new):
     from night_review import playback, pairs
     results=[]
@@ -204,16 +217,7 @@ def evaluate(lib,seq,track,previous,new):
             for p,(x,y) in enumerate(pairs(lib,seq,replay,30,d)):
                 original=np.asarray(x.getchannel("A"))>127
                 mod=np.asarray(y.getchannel("A"))>127
-                start,end=track[p]@basis.T+seq.orbit.anchor
-                axis=end-start
-                length=np.linalg.norm(axis)
-                if length<25:continue
-                xx,yy=np.meshgrid(np.arange(len(mod)),np.arange(len(mod)))
-                u,v=xx-start[0],yy-start[1]
-                along=(u*axis[0]+v*axis[1])/length
-                across=(u*axis[1]-v*axis[0])/length
-                wide=ndi.binary_opening(original,structure=np.ones((3,3)))
-                area=(np.abs(across)<1.9)&(along>3)&(along<length-3)&~ndi.maximum_filter(wide,size=5)
+                area=detail_region(original,*(track[p]@basis.T+seq.orbit.anchor))
                 hits+=int((original&mod&area).sum())
                 total+=int((original&area).sum())
                 union+=int(((original|mod)&area).sum())

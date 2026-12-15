@@ -192,9 +192,29 @@ def valid_stride(candidate):
         return False
 
 
+def valid_retention(candidate):
+    """Missed pixels cannot be made up by a gain in another projection."""
+    data=candidate.get("corrective") or {}
+    if "retained" not in data:return True
+    try:
+        row=data["retained"]
+        before,after=row["before"],row["after"]
+        return (data["attachment"]["kind"]=="feature"
+                and bool(re.fullmatch(r"[a-z0-9_]+",row["solve"]))
+                and bool(re.fullmatch(r"[a-f0-9]{64}",row["hash"])) and row["hash"]!=candidate["glb"]
+                and 0<row["vertices"]<=candidate["topology"]["vertices_after_weld"]-data["attachment"]["locked"]
+                and bool(before["lost"]) and after["lost"]==[]
+                and all(0<=p*4<candidate["samples"] and 0<=d<32 and min(x,y)>=0 for p,d,x,y in before["lost"])
+                and all(isinstance(s[key],int) and s[key]>=0 for key in ("gained","removed","added")
+                        for s in (before,after)))
+    except (TypeError,KeyError,ValueError,IndexError):
+        return False
+
+
 def valid_attachment(candidate):
     """Match the locked tracks to the exported component audit."""
     data=candidate.get("corrective") or {}
+    if not valid_retention(candidate):return False
     if "attachment" not in data:return True
     try:
         item=data["attachment"]

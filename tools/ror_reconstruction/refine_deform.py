@@ -56,7 +56,7 @@ def source(src,unit,resurface=False,turn=False,attached=False):
     return rec,seq,prev
 
 
-def trial(unit,version,parent,options,split=None,queue=False,resurface=False,turn=False,fold=None,diagonals=None,stride=None,hoof=False,rider=False,attached=False,rich=False,spokes=None):
+def trial(unit,version,parent,options,split=None,queue=False,resurface=False,turn=False,fold=None,diagonals=None,stride=None,hoof=False,rider=False,attached=False,rich=False,spokes=None,retain=None):
     start=time.monotonic()
     name=unit.name
     def tick(v):print(name,round(time.monotonic()-start,1),v,flush=True)
@@ -66,6 +66,7 @@ def trial(unit,version,parent,options,split=None,queue=False,resurface=False,tur
     if queue and (dest/"parent.json").exists():
         plan=json.loads((dest/"parent.json").read_bytes())
         if plan["version"]!=parent or plan["hash"]!=sha(src/"walk.glb"):raise ValueError("Different source on resume")
+    if retain and (not attached or spokes or queue):raise ValueError('Retain a detail in attached mode, outside the queue')
     if spokes and not attached:raise ValueError("Adjust spokes in attached mode")
     if diagonals and fold is None:raise ValueError("Requires a fold repair")
     if sum((turn,resurface,fold is not None,stride is not None,hoof,rider,attached))>1:raise ValueError("Choose only one patch method")
@@ -144,7 +145,12 @@ def trial(unit,version,parent,options,split=None,queue=False,resurface=False,tur
                         inserted=sum(r["inserted"] for r in stages),
                         maximum_px=sum(r["maximum_px"] for r in stages),tolerance=sum(r["tolerance"] for r in stages))
     tick(("corrective",parent,options))
-    shapes,history,best=solve(seq,angle,mesh,skin,tick,anchors=anchors,locked=locked,**options)
+    if retain:
+        from refine_retain import changes,recover
+        prior=output_folder(retain,name)
+        shapes,history,best,retained=recover(seq,src,prior,mesh,skin,plan,options,split_info,tick)
+    else:
+        shapes,history,best=solve(seq,angle,mesh,skin,tick,anchors=anchors,locked=locked,**options)
     if anchors is not None and not turn:
         refine_patch=anchors.spread if diagonals else anchors.refine
         shapes=refine_patch(mesh,skin,shapes,options["maximum"],tick)
@@ -229,6 +235,11 @@ def trial(unit,version,parent,options,split=None,queue=False,resurface=False,tur
         extra["attachment"]=check_item(seq,src,prev,dest,mesh,skin,plan,shapes)
         extra["texture"]=dict(passes=90,diffusion=.045,anchor=.003,robust_floor=1.6)
         tick(("attachment",extra["attachment"]))
+    if retain:
+        retained["after"]=changes(seq,src,dest)
+        if retained["after"]["lost"]:raise ValueError("Reference support still missing")
+        extra["retained"]=retained
+        tick(("retained",retained))
     if stride:
         extra["stride"]=dict(track,source=ref["hash"],output=sha(dest/"walk.glb"))
         extra["texture"]=dict(passes=90,diffusion=.045,anchor=.003,robust_floor=1.6)
@@ -260,6 +271,7 @@ def trial(unit,version,parent,options,split=None,queue=False,resurface=False,tur
 
 def main():
     parser=argparse.ArgumentParser()
+    parser.add_argument("--retain",metavar="VERSION",help="Ease moving supports lost in a checked correction of this same parent")
     parser.add_argument("--spokes",type=float,nargs=2,metavar=("WIDTH","DEPTH"),help="Fit one narrower spoke section before locking both wheels")
     parser.add_argument("--rich",action="store_true",help="Refine shared texture over all phases with a robust colour loss")
     parser.add_argument("--attached",action="store_true",help="Lock the mesh and trajectory of an attached object")
@@ -292,7 +304,7 @@ def main():
     else:os.environ["CUDA_VISIBLE_DEVICES"]=device
     torch.set_num_threads(1)
     units=discover(ASSETS)
-    options={k:v for k,v in vars(args).items() if k not in ("version","cases","subdivide","tolerance","second","queue","resurface","turn","fold","diagonal","stride","hoof","rider","attached","rich","spokes")}
+    options={k:v for k,v in vars(args).items() if k not in ("version","cases","subdivide","tolerance","second","queue","resurface","turn","fold","diagonal","stride","hoof","rider","attached","rich","spokes","retain")}
     split=[] if args.subdivide is None else [dict(length=args.subdivide,tolerance=args.tolerance)]
     if args.second:
         if not split or args.tolerance+args.second[1]>.10:
@@ -300,7 +312,7 @@ def main():
         split.append(dict(length=args.second[0],tolerance=args.second[1]))
     for case in args.cases:
         parent,key=case.split("/")
-        trial(units[key],args.version,parent,options,split,args.queue,args.resurface,args.turn,args.fold,args.diagonal,args.stride,args.hoof,args.rider,args.attached,args.rich,args.spokes)
+        trial(units[key],args.version,parent,options,split,args.queue,args.resurface,args.turn,args.fold,args.diagonal,args.stride,args.hoof,args.rider,args.attached,args.rich,args.spokes,args.retain)
         torch.cuda.empty_cache()
 
 
