@@ -21,8 +21,6 @@ from refine_polish import load_surface
 from refine_shape import previous
 from refine_source import ASSETS,ROOT,PixelCentre,discover,output_folder
 from refine_suite import verified
-
-
 from refine_attachment import audit,frozen_plan
 from refine_cabin import layout,anchor_local,round_hem,separate_contacts
 from refine_guard_correct import guard
@@ -30,9 +28,10 @@ from refine_impact import sweep
 from refine_cabin_color import paint_interior,separate_colours
 
 
-def run(unit,parent,version):
+def run(unit,parent,version,coach=False):
     start=time.monotonic()
     name=unit.name
+    coach=coach or name!="chariot_archer"
     def tick(item):print(name,round(time.monotonic()-start,1),item,flush=True)
     src=output_folder(parent,name)
     dest=output_folder(version,name)
@@ -68,18 +67,53 @@ def run(unit,parent,version):
                 or not np.array_equal(weights,schedule(seq.period,len(sh)))
                 or replay_error(src/"walk.glb",mesh,scale,old)>.008):
             raise ValueError("Parent animation mismatch")
-    if name!="chariot_archer" or kinds!=["axle"] or seq.period!=45 or seq.orbit.canvas_size!=452:
+    sizes={"chariot_archer":452,"chariot":452,"scythed_chariot":464}
+    if name not in sizes or kinds!=["axle"] or seq.period!=45 or seq.orbit.canvas_size!=sizes[name]:
         raise ValueError("This partition needs the registered 45-phase cart")
     plan=frozen_plan(seq,src,mesh,skin,sh,old,meta["attachment"],digest)
-    if plan["info"]["horse_vertices"]:raise ValueError("Unexpected second horse")
-    if "openings" not in meta:raise ValueError("Register the lower openings first")
-    body,rig,delta,index,used,inside,floor,sole,j=layout(mesh,skin,sh,tick)
-    if not np.all(np.isin(plan["locked"],used)):raise ValueError("Lost fixed points")
+    if bool(plan["info"]["horse_vertices"])!=(name=="scythed_chariot"):raise ValueError("Unexpected horse layout")
+    if name=="chariot_archer" and "openings" not in meta:raise ValueError("Register the lower openings first")
+    if coach:
+        from refine_coach import prepare
+        body,rig,delta,index,used,tags,floor,sole,j=prepare(mesh,skin,sh,name,tick)
+        inside=tags=="Driver"
+    else:
+        body,rig,delta,index,used,inside,floor,sole,j=layout(mesh,skin,sh,tick,name)
+    # A two-horse cart has zero offsets on the filled interior as well as on both wheels.
+    # Only the obsolete filler within the documented cabin may be discarded.
+    keep=np.isin(plan["locked"],used)
+    removed=plan["locked"][~keep]
+    if coach and plan["info"]["horse_vertices"]:
+        plan["horse_groups"]=[np.flatnonzero(tags==t) for t in ("Horse.R","Horse.L")]
+        for ids,count in zip(plan["horse_groups"],plan["info"]["horse_vertices"],strict=True):
+            if (len(ids)!=count or np.any(used[ids]>=len(mesh.vertices)) or
+                    not np.array_equal(body.vertices[ids],mesh.vertices[used[ids]])):
+                raise ValueError("Missing or edited horse")
+    if len(removed):
+        x,y,z=mesh.vertices[removed].T
+        if coach:
+            if (np.intersect1d(removed,plan["rigid"]).size
+                    or not np.all((np.abs(x)<74)&(y>-2.0)&(y<139)&(z>21)&(z<138))):
+                raise ValueError(f"Outside the replaced body {mesh.vertices[removed].min(0)}, {mesh.vertices[removed].max(0)}")
+        else:
+            raise ValueError("Lost fixed points outside original filled interior")
+        plan["positions"]=plan["positions"][:,keep]
+        plan["vertices"]=plan["vertices"][keep]
+        plan["locked"]=plan["locked"][keep]
+        tick(("retired cabin filler",len(removed)))
     frozen=np.searchsorted(used,plan["locked"])
-    body=round_hem(body,inside)
     k=Kernels()
-    rig,trial,_=anchor_local(body,rig,delta,inside,floor,frozen,j,135.,22.)
-    locked=np.union1d(frozen,np.flatnonzero(floor|sole))
+    if coach:
+        fixed_parts=np.isin(tags,["Deck","Frame","Rail","Body","Upright","Trim"])
+        trial=delta
+        locked=np.union1d(frozen,np.flatnonzero(fixed_parts|sole))
+        if (np.any(rig.ids[fixed_parts,0]!=j) or np.any(rig.weights[fixed_parts,0]!=1.)
+                or np.any(trial[:,fixed_parts])):raise ValueError("Chassis is not rigid")
+    else:
+        body=round_hem(body,inside)
+        border,falloff=(135.,22.) if name=="chariot_archer" else (104.,36.)
+        rig,trial,_=anchor_local(body,rig,delta,inside,floor,frozen,j,border,falloff)
+        locked=np.union1d(frozen,np.flatnonzero(floor|sole))
     body,changes=separate_contacts(body,rig,k,locked,scale,tick)
     torch.cuda.empty_cache()
     adjusted,points,bounds=guard(body,rig,trial,tick,gradual=True,locked=locked)
@@ -87,7 +121,7 @@ def run(unit,parent,version):
     hits=sweep(k,body,rig,adjusted,128)
     tick(("full sweep",len(hits)))
     if len(hits):raise ValueError("Intersections at high sampling rate")
-    info=dict(changes=changes,driver=int(inside.sum()),driver_faces=int(inside[body.faces].all(1).sum()),
+    info=dict(removed_fixed=len(removed),changes=changes,driver=int(inside.sum()),driver_faces=int(inside[body.faces].all(1).sum()),
               station=int(j),sole=int(sole.sum()),floor=int(floor.sum()),gap_px=.18,components=body.body_count,
               original_vertices=len(mesh.vertices),original_faces=len(mesh.faces),preserved=len(index),
               vertices=len(body.vertices),faces=len(body.faces),samples=5760,contacts=0)
@@ -96,9 +130,12 @@ def run(unit,parent,version):
     if not np.array_equal(used[frozen],plan["locked"]):raise ValueError("Different fixed points")
     plan.update(locked=frozen,rigid=np.searchsorted(used,plan["rigid"]))
     dest.mkdir(parents=True)
+    if coach:
+        info["roles"]={key:int((tags==key).sum()) for key in np.unique(tags)}
+        info["rigid_structure"]=int(fixed_parts.sum())
     save(dest/"standing.json",info)
     save(dest/"bounds.json",bounds)
-    np.savez(dest/"standing.npz",index=index,used=used,inside=inside,sole=sole,floor=floor)
+    np.savez(dest/"standing.npz",index=index,used=used,inside=inside,sole=sole,floor=floor,removed_fixed=removed,**(dict(roles=tags) if coach else {}))
     np.savez(dest/"surface.npz",v=body.vertices,f=body.faces)
     rig.save(dest/"skin.npz")
     np.savez(dest/"correction.npz",points=points,base=body.vertices,scale=scale,weights=weights,shape=adjusted)
@@ -106,7 +143,10 @@ def run(unit,parent,version):
     from refine_opening_uv import write
     torch.cuda.empty_cache()
     base=dest/"unpainted.glb"
-    original=write(src/"walk.glb",base,mesh,body,rig,adjusted,used,index,scale)
+    original=write(src/"walk.glb",base,mesh,body,rig,adjusted,used,index,scale,extent=768 if coach else 512)
+    if coach:
+        from refine_frame import append_support
+        append_support(base,rig,j,scale)
     error=replay_error(base,body,scale,points)
     if not error<=.008:raise ValueError("Incorrect animation after export")
     tick(("replayed",error))
@@ -120,7 +160,10 @@ def run(unit,parent,version):
     settings.update(all_visible=True,rays=len(rays))
     del rays
     torch.cuda.empty_cache()
-    tex,tile["interior"]=separate_colours(tex,base,body,inside,scale,original)
+    tex,tile["interior"]=separate_colours(tex,base,body,inside,scale,original,name)
+    if coach:
+        from refine_wood_color import wood_texture
+        tex,tile["wood"]=wood_texture(tex,base,body,tags,scale,original,name)
     tick(("interior",tile["interior"]))
     replace_atlas(base,dest/"walk.glb",tex)
     item=audit(seq,src,prev,dest,body,rig,plan,adjusted)
@@ -140,6 +183,7 @@ if __name__=="__main__":
     parser=argparse.ArgumentParser()
     parser.add_argument("case")
     parser.add_argument("--version",required=True)
+    parser.add_argument("--coach",action="store_true",help="Reconstruct frame and open painted compartment separately")
     args=parser.parse_args()
     version,name=args.case.split("/")
     device=os.environ.get("CUDA_VISIBLE_DEVICES")
@@ -147,4 +191,4 @@ if __name__=="__main__":
     if device is None:os.environ.pop("CUDA_VISIBLE_DEVICES",None)
     else:os.environ["CUDA_VISIBLE_DEVICES"]=device
     torch.set_num_threads(1)
-    run(discover(ASSETS)[name],version,args.version)
+    run(discover(ASSETS)[name],version,args.version,args.coach)

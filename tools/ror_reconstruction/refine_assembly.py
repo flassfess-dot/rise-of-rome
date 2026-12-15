@@ -30,6 +30,20 @@ def groups(mesh,rig,inside):
     return group
 
 
+def coach_parts(roles,labels):
+    required={"Driver","Deck","Frame","Body","Wheel.R","Wheel.L"}
+    present=set(labels)
+    if not required<=present or not ({"Horse"}<=present or {"Horse.R","Horse.L"}<=present):
+        raise ValueError("Incomplete chariot assembly")
+    parts=["Frame","Driver","Wheel.R","Wheel.L","Deck","Body"]+sorted(present-required)
+    group=np.array([parts.index(t) for t in labels])
+    if np.any(roles[group>3]) or not np.array_equal(roles[group<=3],group[group<=3]):
+        raise ValueError("Remapping a person or a wheel")
+    titles={"Body":"Painted box","Deck":"Wooden floor","Frame":"Wooden frame","Wheel.L":"Wheel.L rim",
+            "Wheel.R":"Wheel.R rim","Rail":"Handrail","Trim":"Trim","Upright":"Supports"}
+    return group,[titles.get(k,str(k)) for k in parts]
+
+
 def reindex(tree,raw,labels,names):
     """Reuse the original accessor numbers for the first piece. Copy no unreferenced binary data."""
     src=deepcopy(tree)
@@ -119,6 +133,8 @@ def publish(src,dest):
     error,weld=cKDTree(v).query(points)
     if error.max()>.0004 or len(np.unique(weld))!=len(v):raise ValueError("Ambiguous weld")
     names=["Chariot and horse","Driver","Wheel.R rim","Wheel.L rim"]
+    with np.load(src/"standing.npz") as pack:
+        if "roles" in pack:roles,names=coach_parts(roles,pack["roles"])
     tree,data=read_glb(path)
     original=deepcopy(tree)
     binary,table=reindex(tree,data,roles[weld],names)
@@ -151,14 +167,14 @@ def publish(src,dest):
     print(rows,flush=True)
 
 
-def run(case,version):
+def run(case,version,compare=None):
     import subprocess
     from night_worker import BLENDER,throttle,HERE
     from refine_cabin_review import draw
     from refine_source import discover,ASSETS,output_folder
     from refine_suite import verified
     parent,name=case.split("/")
-    if name!="chariot_archer":raise ValueError("Check unit")
+    if name not in ("chariot_archer","chariot","scythed_chariot"):raise ValueError("Check unit")
     throttle(1)
     src=output_folder(parent,name)
     dest=output_folder(version,name)
@@ -174,6 +190,9 @@ def run(case,version):
     subprocess.run([str(BLENDER),"--background","--factory-startup","--threads","1",
                     "--python-exit-code","1","--python",str(HERE/"refine_assembly_blender.py"),"--",
                     str(src),str(dest),str(unit.ms)],check=True)
+    if compare is not None:
+        original=output_folder(compare,name)
+        if not verified(original):raise ValueError("Invalid comparison")
     draw(src,original,dest)
 
 
@@ -182,4 +201,5 @@ if __name__=="__main__":
     parser=argparse.ArgumentParser()
     parser.add_argument("case")
     parser.add_argument("--version",required=True)
+    parser.add_argument("--compare",help="Earlier checked rig to show in the centre of the video")
     run(**vars(parser.parse_args()))

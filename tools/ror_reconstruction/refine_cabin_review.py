@@ -6,7 +6,7 @@ from PIL import Image,ImageDraw
 
 from night_hull import render,native
 from night_review import font,playback
-from night_worker import sha,save,throttle
+from night_worker import sha,save
 from refine_highlights import encoder_environment
 from refine_source import ROOT,discover,ASSETS,PixelCentre
 
@@ -42,7 +42,7 @@ def clip_section(points,coords,faces,body,mask,distance):
     return np.vstack(xyz),np.ascontiguousarray(np.vstack(out),np.int32),np.ascontiguousarray(np.vstack(uv),np.float32)
 
 
-def panels(lib,seq,previous,after,roles,d,p):
+def panels(lib,seq,previous,after,roles,d,p,labels=None,name='chariot_archer'):
     o=seq.orbit
     scale=o.meters_per_pixel
     basis=o.basis(d,30)
@@ -52,10 +52,11 @@ def panels(lib,seq,previous,after,roles,d,p):
         xyz[:,:2]+=o.anchor
         return Image.fromarray(render(lib,xyz,f,uv,rgb,o.canvas_size))
     source=seq.frame(d,p)
-    origin=np.rint((np.array([0,31,144])@basis.T)[:2]+o.anchor).astype(int)
-    left,top=origin-[112,75]
-    frame=(left,top,left+224,top+150)
-    images=[r.crop(frame).resize((448,300),Image.Resampling.NEAREST)
+    pivot=[0,37,133] if name=="chariot_archer" else [0,56,138]
+    origin=np.rint((np.array(pivot)@basis.T)[:2]+o.anchor).astype(int)
+    left,top=origin-[124,94]
+    frame=(left,top,left+248,top+188)
+    images=[r.crop(frame).resize((404,306),Image.Resampling.LANCZOS)
             for r in [source,pose(previous),pose(after)]]
     pts,f,uv,rgb,_=after
     xyz=pts[p]/scale
@@ -65,6 +66,18 @@ def panels(lib,seq,previous,after,roles,d,p):
         q=(xyz-center)@projection(degrees,altitude).T*zoom+[220,220,0]
         im=render(lib,q,np.ascontiguousarray(f[mask],dtype=np.int32),uv,rgb,440)
         return Image.fromarray(im).crop((0,47,440,393))
+    if labels is not None:
+        full=detail(d*11.25,7,[-4,17 if name=="chariot_archer" else 45,140],1.62,actor)
+        base=np.isin(labels,["Body","Rail","Deck","Frame","Upright","Trim"])
+        cart=detail(260+.40*((d*11.25+180)%360-180),33,[0,pivot[1]+6,79],2.20,base[f[:,0]])
+        # Move the actual parts apart along Z only in the explanatory view.
+        xyz=xyz.copy()
+        xyz[labels=="Body",2]+=41.
+        xyz[np.isin(labels,["Rail","Upright","Trim"]),2]+=48.
+        xyz[labels=="Frame",2]-=36.
+        xyz[labels=="Deck",2]+=3.
+        separated=detail(306+.27*((d*11.25+180)%360-180),19,[0,pivot[1]+5,89],1.72,base[f[:,0]])
+        return images+[full,cart,separated]
     full=detail(d*11.25,10,[-4,27,135],1.90,actor)
     # Reveal the floor and walls with a higher rear camera.
     az=245+0.29*((d*11.25+180)%360-180)
@@ -91,14 +104,17 @@ def panels(lib,seq,previous,after,roles,d,p):
     return images
 
 
-def frame(images,d,p):
+def frame(images,d,p,coach=False,name="chariot_archer"):
     out=Image.new("RGB",(1440,870),"#0d1620")
     pen=ImageDraw.Draw(out)
-    pen.text((28,16),"Возница и колесница",font=font(29,True),fill="#f3f6fa")
+    heading={"chariot_archer":"Колесница с лучником","chariot":"Обычная колесница","scythed_chariot":"Серпоносная колесница"}[name]
+    pen.text((28,16),heading,font=font(29,True),fill="#f3f6fa")
     pen.text((1412,24),f"D{d:02}    /    Фаза {p+1:02} из 45    /    15 фаз в секунду",font=font(20),fill="#b1c9df",anchor="ra")
     pen.line((28,59,1412,59),fill="#3e556b")
     pen.line((28,414,1412,414),fill="#3e556b")
     labels=["Оригинал","До разделения","После разделения","Возница отдельно","Боковой срез кузова","Без возницы"]
+    if coach:
+        labels=["Оригинал","Прежняя модель","Новая сборка","Возница отдельно","Пустой кузов","Короб, пол и рама"]
     for i,im in enumerate(images):
         x=240+480*(i%3)
         y=105 if i<3 else 462
@@ -107,20 +123,24 @@ def frame(images,d,p):
         if i%3:pen.line((x-240,y-32,x-240,y+im.height),fill="#2b4053")
         out.paste(im,(x-im.width//2,y),im)
     pen.line((28,818,1412,818),fill="#3e556b")
-    pen.text((28,843),"На срезе возница выделен золотым, кузов — голубым. Ноги и пол восстановлены по пропорциям.",font=font(19),fill="#c7d7e5",anchor="lm")
+    caption=("Справа внизу части раздвинуты для осмотра. В сборке ноги опираются на пол, короб и рама движутся вместе." if coach else
+             "На срезе возница выделен золотым, кузов — голубым. Ноги и пол восстановлены по пропорциям.")
+    pen.text((28,843),caption,font=font(19),fill="#c7d7e5",anchor="lm")
     return out
 
 
 def draw(src,prior,dest,preview=False):
     lib=native(ROOT)
-    seq=PixelCentre(discover(ASSETS)["chariot_archer"])
+    seq=PixelCentre(discover(ASSETS)[src.name])
     before=playback(prior/"walk.glb")
     now=playback(src/"walk.glb")
     with np.load(dest/"groups.npz") as pack:role=pack["group"][pack["weld"]]
     report=json.loads((dest/"parts.json").read_bytes())
     if report["source"]!=sha(src/"walk.glb") or report["output"]!=sha(dest/"assembly.glb"):
         raise ValueError("Wrong instances")
-    def picture(d,p):return frame(panels(lib,seq,before,now,role,d,p),d,p)
+    with np.load(src/"standing.npz") as pack, np.load(dest/"groups.npz") as ids:
+        labels=pack["roles"][ids["weld"]] if "roles" in pack else None
+    def picture(d,p):return frame(panels(lib,seq,before,now,role,d,p,labels,src.name),d,p,labels is not None,src.name)
     if preview:
         for d in (0,8,16,24,12):picture(d,5).save(dest/f"draft{d}.png")
         return

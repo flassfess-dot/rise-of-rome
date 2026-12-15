@@ -150,6 +150,26 @@ def split_team(mesh,sizes):
     return out
 
 
+def named_team(mesh,sizes,groups):
+    """Match complete horse components after a recut that reorders vertices."""
+    if len(groups)!=2 or list(map(len,groups))!=list(sizes):raise ValueError("Wrong horse count")
+    parts=[]
+    labels=np.zeros(len(mesh.vertices),int)
+    for i,ids in enumerate(groups,1):
+        ids=np.asarray(ids)
+        if labels[ids].any() or len(np.unique(ids))!=len(ids):raise ValueError("Duplicate horse")
+        labels[ids]=i
+    if np.ptp(labels[mesh.faces],axis=1).any():raise ValueError("Bridge across team")
+    for i in [1,2,0]:
+        faces=np.flatnonzero(labels[mesh.faces[:,0]]==i)
+        m=mesh.submesh([faces],append=True,repair=False)
+        if (len(m.vertices)!=np.sum(labels==i) or not m.is_volume
+                or (i and m.body_count!=1)):raise ValueError("Broken team")
+        parts.append(m)
+    if parts[0].bounds[1,0]>=parts[1].bounds[0,0]:raise ValueError("Horses overlap")
+    return parts
+
+
 def audit(seq,src,prev,dest,mesh,skin,plan,shapes):
     kind,info=plan["kind"],plan["info"].copy()
     locked=plan["locked"]
@@ -175,7 +195,8 @@ def audit(seq,src,prev,dest,mesh,skin,plan,shapes):
         from refine_carriage import profile
         if info["horse_vertices"]:
             from refine_team import validate_separation
-            horses=split_team(mesh,info["horse_vertices"])
+            horses=(named_team(mesh,info["horse_vertices"],plan["horse_groups"]) if "horse_groups" in plan
+                    else split_team(mesh,info["horse_vertices"]))
             info["horse_vertices"]=[len(h.vertices) for h in horses[:2]]
             validate_separation(dest,horses,scale)
         result=profile(seq,prev,dest)

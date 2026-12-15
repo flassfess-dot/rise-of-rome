@@ -467,7 +467,20 @@ def valid_standing(candidate):
         row=meta["standing"]
         top=candidate["topology"]
         fixed=meta["attachment"]
-        return (candidate["name"]=="chariot_archer" and row["period"]==45 and row["views"]==32
+        name=candidate["name"]
+        if "roles" in row:
+            parts=row["roles"]
+            required={"Driver","Body","Deck","Frame","Wheel.R","Wheel.L"}
+            if name=="scythed_chariot":required.update(["Horse.R","Horse.L","Drawbar"])
+            else:required.add("Horse")
+            if name=="chariot_archer":required.update(["Rail","Upright","Trim"])
+            fixed_parts=sum(parts.get(key,0) for key in ("Deck","Frame","Rail","Body","Upright","Trim"))
+            if (not required<=set(parts) or min(parts.values())<=0 or sum(parts.values())!=row["vertices"]
+                    or row["driver"]!=parts["Driver"] or row["floor"]>parts["Deck"]
+                    or row["rigid_structure"]!=fixed_parts or row["sole"]!=40
+                    or parts["Wheel.R"]+parts["Wheel.L"]!=fixed["rigid"]):return False
+        elif name!="chariot_archer":return False
+        return (name in ("chariot_archer","chariot","scythed_chariot") and row["period"]==45 and row["views"]==32
                 and row["samples"]==45*128 and row["contacts"]==0 and candidate["samples"]==45*4
                 and row["source"]==meta["parent"]["hash"]==fixed["source"]
                 and row["output"]==candidate["glb"]==fixed["output"] and row["source"]!=row["output"]

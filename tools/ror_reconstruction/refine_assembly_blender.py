@@ -57,7 +57,18 @@ def check(src,dest,ms):
     merged=np.vstack(faces)
     welded=lookup[merged]
     graph=bpy.context.evaluated_depsgraph_get()
-    belly=inside&(v[:,2]/scale>=116.)&(v[:,2]/scale<=145.)&(v[:,1]/scale<31.)
+    front={"chariot_archer":31.,"chariot":50.,"scythed_chariot":52.}[src.name]
+    belly=inside&(v[:,2]/scale>=116.)&(v[:,2]/scale<=145.)&(v[:,1]/scale<front)
+    cabin=[f for f,part in zip(faces,parts) if part["name"] in ("Wooden frame","Painted box",
+               "Wooden floor","Handrail","Trim","Supports","Chariot and horse")]
+    cabin=np.vstack(cabin)
+    floor_tris=merged[floor[welded].all(axis=1)]
+    soles=np.flatnonzero(sole[lookup])
+    if len(floor_tris)<10 or not len(soles):raise ValueError("Missing support plane")
+    if "Painted box" in meshes:
+        # Keep the hand on the rail and the held accessory out of the waist statistic.
+        belly&=(np.abs(v[:,0]/scale)<17.)&(v[:,1]/scale>front-23.)&(v[:,2]/scale<140.)
+    if np.count_nonzero(belly)<24:raise ValueError("Not enough waist samples")
     indices=np.flatnonzero(belly[lookup])
     output=[]
     _,select=np.unique(lookup,return_index=True)
@@ -68,7 +79,10 @@ def check(src,dest,ms):
         deviation=np.linalg.norm(pts-target[lookup],axis=1).max()/scale
         if deviation>=.008:raise ValueError(f"Different phase {i}: {deviation}")
         hits,_=intersecting_pairs(pts,merged,welded,1.e-6)
-        cart=BVHTree.FromPolygons(pts,faces[0],all_triangles=True)
+        cart=BVHTree.FromPolygons(pts,cabin,all_triangles=True)
+        surface=BVHTree.FromPolygons(pts,floor_tris,all_triangles=True)
+        error=max(surface.find_nearest(pts[k])[3] for k in soles)
+        if error>.00202:raise ValueError(f"Sole extends past the real floor {error}")
         distances=[cart.find_nearest(pts[k])[3] for k in indices]
         p=pts[select]
         deck=p[floor]
@@ -78,7 +92,7 @@ def check(src,dest,ms):
         gap=(p[sole]-center)@axis
         output.append(dict(phase=i,max_error_px=float(deviation),crossings=len(hits),
                      gap_min_mm=float(gap.min()*1000),gap_max_mm=float(gap.max()*1000),
-                     waist_vertices_min_mm=float(min(distances)*1000)))
+                     floor_distance_mm=float(error*1000),waist_vertices_min_mm=float(min(distances)*1000)))
     if any(s["crossings"] or not 1.94<s["gap_min_mm"]<=s["gap_max_mm"]<2.02 for s in output):
         raise ValueError(f"Assembly motion {output[:2]}")
     report=dict(joints=len(arm.data.bones),nodes=list(meshes),frames=len(poses),values=output,

@@ -43,7 +43,7 @@ def paint_interior(tex,path,mesh,inside,scale,start=1536):
     return result,int((~blank).sum())
 
 
-def separate_colours(tex,path,mesh,inside,scale,start):
+def separate_colours(tex,path,mesh,inside,scale,start,name="chariot_archer"):
     """Keep projected colours on visible regions. Bound colour leakage in hidden areas."""
     xyz,_,faces,uv,_=read_mesh(path)
     error,ids=cKDTree(mesh.vertices).query(xyz/scale)
@@ -72,7 +72,19 @@ def separate_colours(tex,path,mesh,inside,scale,start):
     lit=.30+(zm[mask,1].astype(float)-driver*137)/137.
     valid=(y0>=start)&(x0>=start)
     cart=(~driver)&(np.abs(x+5.)<31.)&(y>11.)&(y<77.)&(z>=54.)&(z<=124.)
-    target=(driver&(z<=134.)&valid)|cart
+    rx,ry,rz=x.copy(),y.copy(),z.copy()
+    if name!="chariot_archer":
+        from refine_cabin import station
+        _,cy,height,waist=station(name)
+        # Only the freshly exposed interior uses the new cloth or wood prior.
+        # Keep the source colours where side rails or the upper body are visible.
+        cart=(~driver)&valid&(np.abs(x+3.)<37.)&(y>18.)&(y<103.)&(z>=height-.5)&(z<=120.)
+        z=np.interp(z,[height,height+7.,96.,124.,136.,205.],[57.4,65.,98.,128.,139.,205.])
+        y-=np.interp(z,[57.,105.,137.],[cy-41.,.5*(cy-41.+waist-33.),waist-33.])
+    hand=(driver&(rx>1.)&(rx<26.)&(ry<29.)&(rz>112.)&(rz<155.)) if name!="chariot_archer" else np.zeros(len(x),bool)
+    outer=(driver&(rx>6.)&(ry< -15.)&(rz<151.)) if name=="chariot_archer" else np.zeros(len(x),bool)
+    target=(driver&(z<=141.)&valid)|cart|hand|outer
+    hand,outer,rx,ry,rz=[u[target] for u in (hand,outer,rx,ry,rz)]
     in_patch=mask.copy()
     in_patch[mask]=target
     result=tex.copy()
@@ -85,6 +97,10 @@ def separate_colours(tex,path,mesh,inside,scale,start):
     # The visible belt defines the upper edge. Its lower edge and the hem use the same height on all sides.
     pants=np.where((z<101)[:,None],[130.,103.,75.],[181.,161.,135.])*light*cloth
     pants=np.where((z>=128.)[:,None],[36.,40.,161.]*light,pants)
+    if name=="scythed_chariot":
+        pants=np.where((z<136.)[:,None],[164.,146.,123.]*light*cloth,[64.,45.,31.]*light)
+    else:
+        pants=np.where((z>=139.)[:,None],[71.,46.,26.]*light,pants)
     skin=[166.,116.,82.]*light
     shoes=[95.,62.,41.]*light
     legs=np.where((z<=65.)[:,None],shoes,skin)
@@ -93,6 +109,16 @@ def separate_colours(tex,path,mesh,inside,scale,start):
     deck*=np.where((z<=62.)[:,None],.91+.045*np.cos(x[:,None]*1.7),.81+.12*np.cos(z[:,None]*.7))
     guided=np.where(driver[:,None],person,deck)
     strength=np.where(driver,np.where(z<99,1.,np.where(z<128,.79,.43)),np.where(valid,.93,.8))
+    if name!="chariot_archer":
+        guided[hand]=np.array([184.,132.,95.])*light[hand]
+        if name=="chariot":
+            cuff=hand&(rz>=133.)&(rz<144.)
+            guided[cuff]=np.array([200.,139.,61.])*light[cuff]
+        strength[hand]=.66
+        strength[driver&(rz>136.)&~hand]=.43
+    else:
+        guided[outer]=np.array([173.,115.,58.])*light[outer]
+        strength[outer]=.82
     # Keep a small amount of the viewed colour pattern without letting the other object's palette take over.
     bound=np.where(driver[:,None],[36.,36.,38.],[26.,27.,40.])
     cleaned=guided+np.clip(current-guided,-bound,bound)*.35

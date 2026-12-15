@@ -1,0 +1,109 @@
+"""Audit the split assembly against the original rig, its motion reports and the rendered comparison."""
+import json
+import subprocess
+
+import numpy as np
+
+from night_worker import save,sha,throttle
+from refine_dense import result
+from refine_fit import Skin
+from refine_motion import result as motion_result
+from refine_review import valid_standing
+from refine_source import ROOT,output_folder
+from refine_suite import verified
+from rig_gltf import read_glb
+
+
+def read(path):
+    return json.loads(path.read_bytes())
+
+
+def check(name,version,output):
+    if not __debug__:raise RuntimeError("Run with checks enabled")
+    root=ROOT/"experiments"
+    src=output_folder(version,name)
+    dest=output_folder(output,name)
+    record=read(src/"report.json")
+    geo=read(src/"geometry.json")
+    digest=sha(src/"walk.glb")
+    assert verified(src),name
+    data=dict(name=name,glb=digest,topology=record["topology"],samples=record["samples"],
+              corrective=read(src/"corrective.json"),bones=geo["bones"])
+    assert valid_standing(data),name
+    meta=data["corrective"]["standing"]
+    previous=output_folder("standing_v575" if name=="chariot_archer" else "family_v327",name)
+    old=read(previous/"report.json")
+    assert verified(previous)
+    assert record["registration"]==old["registration"] and record["previous_hash"]==old["previous_hash"]
+    assert record["checks"]==[0,0] and record["max_pairs"]==0 and record["loop_error"]<1.e-5
+    assert data["topology"]["rest_crossing_pairs"]==0
+    motion=motion_result(root,digest,45)
+    assert motion["hits"]==0 and not motion["partial"] and motion["samples"]==5760
+    dense=result(root,digest,geo["crossing_pairs"],geo["topology"]["rest_crossing_pairs"])
+    assert dense and dense["substeps"]==16 and dense["samples"]==720 and dense["total"]==dense["peak"]==dense["rest"]==0
+    proof=read(dest/"parts.json")
+    split=sha(dest/"assembly.glb")
+    assert proof["source"]==digest and proof["output"]==split
+    ver=read(dest/"validation.json")
+    assert ver["issues"]["numErrors"]==ver["issues"]["numWarnings"]==0
+    assembly=read(dest/"assembly.json")
+    assert len(assembly["values"])==46 and set(r["phase"] for r in assembly["values"])==set(range(46))
+    assert not any(r["crossings"] or r["floor_distance_mm"]>2.02 for r in assembly["values"])
+    assert assembly["minimum"]>40 and assembly["max_error"]<.008
+    assert 1.94<assembly["low"]<=assembly["high"]<2.02
+    assert assembly["floor"]==meta["floor"] and assembly["sole"]==40 and assembly["joints"]==geo["bones"]
+    scene,_=read_glb(dest/"assembly.glb")
+    parts=proof["parts"]
+    assert len(scene["meshes"])==len(parts) and len(scene["animations"])==len(scene["images"])==len(scene["skins"])==1
+    assert set(assembly["nodes"])==set(t["name"] for t in scene["meshes"])==set(t["name"] for t in parts)
+    assert {"Wooden floor","Wooden frame","Driver","Painted box","Wheel.R rim","Wheel.L rim"}<=set(assembly["nodes"])
+    assert sum(1 for c in scene["animations"][0]["channels"] if c["target"]["path"]=="weights")==len(parts)
+    assert sum(r["faces"] for r in parts)==record["topology"]["faces"]
+    assert parts[1]["faces"]==meta["driver_faces"]
+    with np.load(src/"standing.npz") as pack, np.load(src/"correction.npz") as raw, np.load(dest/"groups.npz") as remap:
+        tags,used=pack["roles"],pack["used"]
+        driver=tags=="Driver"
+        assert np.array_equal(driver,pack["inside"]) and np.array_equal(driver,remap["group"]==1)
+        rigid=np.isin(tags,["Deck","Frame","Rail","Body","Upright","Trim"])
+        rig=Skin.load(src/"skin.npz")
+        assert rig.names[meta["station"]]=="Detail.Frame"
+        assert (rig.ids[rigid,0]==meta["station"]).all() and (rig.weights[rigid,0]==1).all()
+        assert not raw["shape"][:,rigid].any()
+        assert np.max(np.abs(raw["points"][:,rigid]-raw["base"][rigid]))<.001
+        if name=="chariot_archer":
+            x,y,z=raw["base"].T
+            left=driver&(x< -85.)&(z>156.)
+            right=driver&(x>75.)&(y<-36.)&(z<120.)
+            counts=[int((side&(used<meta["original_vertices"])).sum()) for side in [left,right]]
+            assert min(counts)>0,counts
+            assert np.all(raw["points"][:,left,0].min(1)<-84.) and np.all(raw["points"][:,right,0].max(1)>74.)
+        else:counts=None
+    film=read(dest/"compare.json")
+    assert film["sha256"]==sha(dest/"compare.mp4")
+    assert film["sources"]==[sha(previous/"walk.glb"),digest,split]
+    stats=json.loads(subprocess.check_output(["ffprobe","-v","error","-select_streams","v:0","-show_entries",
+        "stream=width,height,codec_name,duration,avg_frame_rate,nb_frames","-of","json",str(dest/"compare.mp4")]))["streams"][0]
+    assert float(stats["duration"])==24. and stats["width"]==1440 and stats["height"]==870
+    assert stats["codec_name"]=="h264" and stats["avg_frame_rate"]=="30/1" and int(stats["nb_frames"])==film["frames"]==720
+    assert film["views"]==[0,16,24,8,4,20,12,28] and all((dest/f"D{d:02}.png").stat().st_size>10000 for d in film["views"])
+    scores=np.asarray(read(src/"scores.json")["values"])[:,:,1,0]
+    assert scores.shape==(32,45) and abs(scores.mean()-record["after"]["mean"])<1.e-6
+    fields=["assembly.glb","assembly.json","compare.mp4","compare.json","validation.json","parts.json","groups.npz"]
+    report=dict(name=name,source=version,files={key:sha(dest/key) for key in fields},dense=dense,motion=motion,
+        previous=old["after"],current=record["after"],structure=meta,parts=proof,driver_end_vertices=counts,
+        dimensions=stats,views=film["views"],assembly={k:v for k,v in assembly.items() if k!="values"})
+    save(dest/"verified.json",report)
+    print(name,len(parts),counts,"mean",old["after"]["mean"],"->",scores.mean(),
+          "min",scores.min(),"RGB",record["after"]["rgb_mae"],flush=True)
+    return report
+
+
+if __name__=="__main__":
+    import argparse
+    parser=argparse.ArgumentParser()
+    parser.add_argument("version")
+    parser.add_argument("output")
+    parser.add_argument("units",nargs="+")
+    args=parser.parse_args()
+    throttle(1)
+    for name in args.units:check(name,args.version,args.output)
