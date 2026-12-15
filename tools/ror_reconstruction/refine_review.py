@@ -406,12 +406,54 @@ def valid_coverage(candidate):
         return False
 
 
+def valid_openings(candidate):
+    """Match the carved regions to the original faces, attachment tracks and exported UV atlas."""
+    data=candidate.get("corrective") or {}
+    if "openings" not in data:return True
+    try:
+        row=data["openings"]
+        n=row["period"]
+        fixed=data["attachment"]
+        top=candidate["topology"]
+        tile=row["tile"]
+        areas=row["regions"]
+        bearings=set()
+        if (row["source"]!=data["parent"]["hash"] or row["output"]!=candidate["glb"]
+                or row["source"]==row["output"] or fixed["kind"]!="axle" or fixed["locked"]!=row["fixed"]
+                or fixed["source"]!=row["source"] or fixed["output"]!=row["output"]
+                or not re.fullmatch(r"[a-f0-9]{64}",row["remap"])
+                or any(k in data for k in ("interval","surface_patch","coverage","stride","retained"))
+                or row["views"]!=32 or n*4!=candidate["samples"] or n*128!=row["samples"]
+                or row["contacts"]!=0 or not 0<=row["maximum_px"]<=.18001
+                or not n/2<row["threshold"]<=n or not 0<row["area_min"]
+                or not 0<tile["rays"]<=data["texture"]["rays"] or not 0<tile["observed"]<=tile["side"]**2
+                or not 0<row["preserved"]<row["faces"] or not areas
+                or row["components"]!=len(top["component_vertices"]) or row["vertices"]!=top["vertices_after_weld"]
+                or row["faces"]!=top["faces"] or 2*row["euler"]!=2*row["vertices"]-row["faces"]
+                or not 0<row["new_vertices"]<row["vertices"]):return False
+        for area in areas:
+            anchors=area["anchors"]
+            if (not anchors or area["removed_volume"]<=0 or area["new_faces"]<=0
+                    or area["removed_faces"]<=0 or area["new_vertices"]<=0 or
+                    [[a["view"],a["x"],a["y"]] for a in anchors]!=area["settings"]["seeds"]):return False
+            for key in anchors:
+                pixels=key["pixels"]
+                if not (0<=key["view"]<32 and min(key["x"],key["y"])>=0 and 8<=pixels<=400 and
+                        row["threshold"]*pixels<=key["samples"]<=n*pixels):return False
+                bearings.add(key["view"])
+        return (len(bearings)>=2 and sum(a["new_vertices"] for a in areas)==row["new_vertices"]
+                and row["preserved"]+sum(a["new_faces"] for a in areas)==row["faces"]
+                and row["preserved"]+sum(a["removed_faces"] for a in areas)==row["original_faces"])
+    except (TypeError,KeyError,ValueError,IndexError):
+        return False
+
+
 def valid_correction(candidate):
     """Both replays must independently reproduce the same bounded cyclic controls."""
     data=candidate.get("corrective") or {}
     dense=candidate.get("dense") or {}
     count=candidate["samples"]
-    if not valid_interval(candidate) or not valid_coverage(candidate):return False
+    if not valid_interval(candidate) or not valid_coverage(candidate) or not valid_openings(candidate):return False
     if not valid_surface_patch(candidate) or not valid_stride(candidate) or not valid_attachment(candidate):return False
     try:
         last=data["guard"][-1]
@@ -508,6 +550,11 @@ def regressions(accepted,candidate):
     if patch and (not isinstance(patch,dict) or patch.get("source")!=accepted.get("glb")):
         flags.append("другая исходная поверхность")
     item=(candidate.get("corrective") or {}).get("attachment")
+    gap=(candidate.get("corrective") or {}).get("openings")
+    if gap and (not isinstance(gap,dict) or gap.get("original_faces")!=accepted["topology"].get("faces")
+                or gap.get("original_vertices")!=accepted["topology"].get("vertices_after_weld")
+                or gap.get("components")!=len(accepted["topology"].get("component_vertices",[]))):
+        flags.append("другая исходная сетка проёмов")
     if item and (not isinstance(item,dict) or item.get("source")!=accepted.get("glb")):
         flags.append("другое основание для проверки предмета")
     stride=(candidate.get("corrective") or {}).get("stride")
@@ -827,6 +874,15 @@ def build(versions,candidates=(),batch=None,snapshot=None,baseline=None,motion=F
                 if item.get("section"):
                     s=item["section"]
                     note+=f' · ошибка профиля спиц {s["prior_mae"]:.4f} → {s["mae"]:.4f}'
+            if z.get("openings") and valid_openings(x):
+                part=z["openings"]
+                probe=root/"aperture_v531"/name/"compare.json"
+                if probe.is_file():
+                    review=json.loads(probe.read_bytes())
+                    if (review["sources"]==[part["source"],part["output"]] and probe.with_suffix(".mp4").is_file()
+                            and sha(probe.with_suffix(".mp4"))==review["sha256"]):
+                        note+=f' · <a href="aperture_v531/{name}/compare.mp4">Проёмы крупным планом · 4 ракурса</a>'
+                note+=f' · Проёмов в кузове {len(part["regions"])} · сохранено исходных граней {part["preserved"]} · <a href="{base}corrective.json">Проверка стенок</a>'
             if z.get("coverage") and valid_coverage(x):
                 fit=z["coverage"]
                 note+=f' · Подгонка по 32 ракурсам, смещение до {fit["maximum_px"]:.3f} пикселя'

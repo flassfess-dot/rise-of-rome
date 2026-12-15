@@ -114,12 +114,26 @@ class CorrectiveTests(unittest.TestCase):
             for name in ("worst.png","old-worst.png","walk.glb","compare.mp4","scores.json","correction.npz","corrective.json"):
                 (dest/name).touch()
             (dest/"geometry.json").write_text('{"corrective":{}}',encoding="utf-8")
+            (dest/"corrective.json").write_text("{}",encoding="utf-8")
             hashes={f.name:sha(f) for f in dest.iterdir()}
             doc=dict(hashes=hashes,checks=[0,0],samples=180,registration=dict(period=45))
             (dest/"report.json").write_text(json.dumps(doc),encoding="utf-8")
             self.assertTrue(verified(dest))
             with self.assertRaises(ValueError):require_plain_surface(dest)
             with self.assertRaises(ValueError):adaptive_flags(dest,"worker")
+            metadata=dest/"corrective.json"
+            remap=dest/"openings.npz"
+            remap.write_bytes(b"corner correspondence")
+            self.assertFalse(verified(dest))
+            info=dict(openings=dict(output=hashes["walk.glb"],remap=sha(remap)))
+            metadata.write_text(json.dumps(info),encoding="utf-8")
+            hashes[metadata.name]=sha(metadata)
+            (dest/"report.json").write_text(json.dumps(doc),encoding="utf-8")
+            self.assertTrue(verified(dest))
+            remap.write_bytes(b"other")
+            self.assertFalse(verified(dest))
+            remap.write_bytes(b"corner correspondence")
+            self.assertTrue(verified(dest))
             (dest/"correction.npz").write_bytes(b"changed")
             self.assertFalse(verified(dest))
 
