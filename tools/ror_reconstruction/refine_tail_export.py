@@ -128,9 +128,9 @@ def paint(src,dest,seq,rect,tags,split,proof):
                           pixels=int(np.any(tex!=old,axis=2).sum()))
 
 
-def assembly(src,dest,unit,tex,clean,group,split,tri):
+def assembly(src,dest,unit,tex,clean,group,split,tri,extra=()):
     scene,raw=read_glb(dest/"walk.glb")
-    names=[p["name"] for p in read(src/"parts.json")["parts"]]
+    names=[p["name"] for p in read(src/"parts.json")["parts"]]+list(extra)
     labels=group[split]
     binary,_=reindex(scene,raw,labels,names)
     out=dest/"assembly.glb"

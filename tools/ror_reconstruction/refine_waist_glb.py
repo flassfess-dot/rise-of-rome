@@ -1,4 +1,4 @@
-"""Append a driver hierarchy without resampling any existing animation channel."""
+"""Append a declared hierarchy without resampling any existing animation channel."""
 from copy import deepcopy
 import numpy as np
 from scipy.spatial.transform import Rotation
@@ -17,14 +17,14 @@ def add_stream(tree,binary,values,kind):
     return len(tree["accessors"])-1
 
 
-def extend(source,dest,sk,scale,weld,driver):
+def extend(source,dest,sk,scale,weld,driver,*,count=8):
     tree,raw=read_glb(source)
     before=deepcopy(tree)
     skin,=tree["skins"]
     old=len(skin["joints"])
-    if (len(sk.names)!=old+8 or sk.names[:old]!=[tree["nodes"][j]["name"] for j in skin["joints"]]
+    if (len(sk.names)!=old+count or sk.names[:old]!=[tree["nodes"][j]["name"] for j in skin["joints"]]
             or len(sk.names)>255 or np.any(sk.ids[~driver]>=old)):
-        raise ValueError("Check driver hierarchy")
+        raise ValueError("Check additional hierarchy")
     a=tree["meshes"][0]["primitives"][0]["attributes"]
     edits={}
     for attr,values in (("JOINTS_0",np.where(sk.weights>0.,sk.ids,0)),("WEIGHTS_0",sk.weights)):
@@ -35,7 +35,7 @@ def extend(source,dest,sk,scale,weld,driver):
     ib=skin["inverseBindMatrices"]
     original=accessor(tree,raw,ib)
     rest=np.linalg.inv(original.reshape(old,4,4).transpose(0,2,1).astype(float))
-    bind=np.tile(np.eye(4),(8,1,1))
+    bind=np.tile(np.eye(4),(count,1,1))
     axes=sk.tips[old:]-sk.joints[old:]
     lengths=np.linalg.norm(axes,axis=1)
     y=axes/lengths[:,None]
@@ -43,13 +43,13 @@ def extend(source,dest,sk,scale,weld,driver):
     z/=np.linalg.norm(z,axis=1)[:,None]
     bind[:,:3,:3]=TO_GLTF@np.stack([np.cross(y,z),y,z],axis=2)
     bind[:,:3,3]=sk.joints[old:]@TO_GLTF.T*scale
-    edits[ib]=np.vstack([original,np.linalg.inv(bind).transpose(0,2,1).reshape(8,16)])
+    edits[ib]=np.vstack([original,np.linalg.inv(bind).transpose(0,2,1).reshape(count,16)])
     binary=put(tree,raw,edits)
     clip,=tree["animations"]
     line=next(clip["samplers"][r["sampler"]]["input"] for r in clip["channels"] if r["target"]["path"]=="rotation")
     poses=np.concatenate([rest,bind])
     orient=TO_GLTF.T@poses[:,:3,:3]
-    for j in range(old,old+8):
+    for j in range(old,old+count):
         parent=sk.parents[j]
         local=np.linalg.solve(poses[parent],poses[j])
         idx=len(tree["nodes"])
@@ -79,5 +79,5 @@ def extend(source,dest,sk,scale,weld,driver):
     if not np.array_equal(a,x[:,:old]) or not np.array_equal(b,y[:,:old]):raise ValueError("Changed original animation")
     p=y[:,old:]/scale+(x[:,old:]@sk.joints[old:,:,None])[...,0]
     error=max(np.max(abs(x[:,old:]-sk.world[:,old:])),np.max(abs(p-sk.pos[:,old:])))
-    if error>.0003:raise ValueError("Different driver motion "+str(error))
+    if error>.0003:raise ValueError("Different joint motion "+str(error))
     return float(error)

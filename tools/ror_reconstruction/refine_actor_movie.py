@@ -1,0 +1,126 @@
+"""Review independent GLBs, their composition and the same camera in the original frames."""
+import argparse
+import json
+import subprocess
+import numpy as np
+from PIL import Image,ImageDraw
+
+from night_review import font,playback,pairs
+from night_worker import sha,save,throttle
+from refine_actor_stage import Stage
+from refine_action_bundle import checked
+from refine_export import metrics
+from refine_silhouette_fit import read
+from refine_silhouette_review import encoder_environment
+from refine_source import output_folder
+from refine_waist_movie import BG,PANEL,INK,DIM,NEW,GOLD,COLS
+from refine_waist_sources import cameras
+
+
+ORDER=[(24,"rear"),(0,"parts"),(24,"compare"),(25,"rear"),(23,"rear"),(21,"compare"),
+       (27,"compare"),(0,"compare"),(16,"compare"),(16,"parts"),(8,"rear"),(8,"parts"),
+       (20,"compare"),(28,"compare"),(24,"parts")]
+
+
+def poster(shots,d,t,kind,wide,close):
+    page=Image.new("RGB",(1920,1080),BG)
+    pen=ImageDraw.Draw(page)
+    title,labels={
+        "parts":("Три отдельные модели",["Конь с упряжью","Колесница с оглоблями","Лучник","В сборе"]),
+        "rear":("Вид через раму",["Оригинал","Колесница","Добавили коня","Добавили лучника"]),
+        "compare":("Сравнение с игрой",["Оригинал","До разделения","Собрано из трёх GLB","Без лучника"])}[kind]
+    pen.text((32,17),title,INK,font=font(37,True))
+    pen.text((1887,20),f"D{d:02}     /     {t+1:02} из 45",DIM,font=font(29,True),anchor="ra")
+    pen.line((32,76,1888,76),"#32465b",width=3)
+    pen.line((32,76,32+1856*(t+1)/45,76),NEW,width=3)
+    for i,(x,im,text) in enumerate(zip(COLS,shots,labels,strict=True)):
+        pen.text((x,96),text,NEW if i==(2 if kind=="compare" else 3) else INK,font=font(26,True))
+        pen.rectangle((x,142,x+447,437),fill="#213041")
+        full=im.crop(wide)
+        s=min(446/full.width,294/full.height)
+        full=full.resize((round(s*full.width),round(s*full.height)),Image.Resampling.LANCZOS)
+        start=(x+(448-full.width)//2,142+(296-full.height)//2)
+        page.paste(full,start,full)
+        pen.rectangle((x,447,x+447,998),fill=PANEL)
+        if kind=="parts":
+            sub=im.crop(close[i])
+            ratio=min(425/sub.width,532/sub.height)
+            detail=sub.resize((round(sub.width*ratio),round(sub.height*ratio)),Image.Resampling.NEAREST)
+            page.paste(detail,(x+(448-detail.width)//2,447+(552-detail.height)//2),detail)
+        else:
+            bounds=tuple(round(start[k%2]+s*(a-wide[k%2])) for k,a in enumerate(close))
+            pen.rectangle(bounds,outline=GOLD,width=1)
+            detail=im.crop(close).resize((448,552),Image.Resampling.NEAREST)
+            page.paste(detail,(x,447),detail)
+    hint="Внизу каждая модель увеличена отдельно" if kind=="parts" else "Внизу один участок во всех колонках"
+    pen.text((32,1020),hint,GOLD,font=font(23,True))
+    pen.text((1887,1021),"Одна фаза шага во всех колонках   •   15 фаз в секунду",DIM,font=font(23),anchor="ra")
+    return page
+
+
+def movie(src,model,dest):
+    rec=checked(model,"actors.json")
+    scene=Stage(src,model)
+    prior=output_folder(rec["parent"],src.name)
+    before=playback(prior/"walk.glb")
+    seq=scene.seq
+    o=seq.orbit
+    _,off=cameras(seq)
+    data=np.asarray(read(src/"scores.json")["values"])
+    dest.mkdir(exist_ok=False,parents=True)
+    file=dest/"models.mp4"
+
+    cmd=["ffmpeg","-v","error","-n","-f","rawvideo","-pix_fmt","rgb24","-s","1920x1080",
+         "-r","15","-i","-","-an","-filter_threads","1","-vf","fps=30","-c:v","h264_nvenc",
+         "-g","90","-forced-idr","1","-force_key_frames","expr:gte(t,n_forced*3)","-preset","p4","-tune","hq",
+         "-rc","vbr","-cq","13","-b:v","0","-pix_fmt","yuv420p","-movflags","+faststart",str(file)]
+    book=[]
+    files={}
+    with subprocess.Popen(cmd,stdin=subprocess.PIPE,env=encoder_environment()) as stream:
+        for d,kind in ORDER:
+            q=scene.projected(d)
+            lo=np.floor(q[:,:,:2].min((0,1))-10.).astype(int)
+            hi=np.ceil(q[:,:,:2].max((0,1))+11.).astype(int)
+            wide=tuple(np.r_[lo,hi])
+            x,y=np.int32(np.array(o.anchor)+.5)+off[d]+[24,11]
+            close=(x,y,x+112,y+138)
+            if kind=="parts":
+                close=[]
+                for name in ("horse","chariot","archer",None):
+                    a=q[:,scene.actors[name][0],:2] if name else q[:,:,:2]
+                    close.append(tuple(np.r_[np.floor(a.min((0,1))-3),np.ceil(a.max((0,1))+4)].astype(int)))
+            key=kind+f"_{d:02}.png"
+            book.append(dict(view=d,start=len(book)*3,kind=kind,poster=key,phase=9))
+            for t,(ref,old) in enumerate(pairs(scene.lib,seq,before,30,d)):
+                obj=scene.draw(q[t])
+                if abs(metrics(ref,old)[0]-data[d,t,0,0])>1.e-6:raise ValueError("Wrong baseline")
+                if abs(metrics(ref,obj)[0]-data[d,t,1,0])>.0006:raise ValueError("Wrong pose")
+                if kind=="parts":shots=[scene.draw(q[t],k) for k in (1,2,4)]+[obj]
+                elif kind=="rear":shots=[ref,scene.draw(q[t],2),scene.draw(q[t],3),obj]
+                else:shots=[ref,old,obj,scene.draw(q[t],3)]
+                page=poster([Image.fromarray(np.asarray(pic)) for pic in shots],d,t,kind,wide,close)
+                if t==8:
+                    path=dest/key
+                    page.save(path)
+                    files[key]=sha(path)
+                stream.stdin.write(page.tobytes())
+            print(d,kind,flush=True)
+        stream.stdin.close()
+        if stream.wait():raise ValueError("Movie failed")
+    meta=json.loads(subprocess.check_output(["ffprobe","-v","error","-count_frames","-select_streams","v:0",
+        "-show_entries","stream=width,height,duration,nb_read_frames,avg_frame_rate","-of","json",str(file)]))["streams"][0]
+    if (int(meta["nb_read_frames"])!=len(book)*90 or meta["width"]!=1920 or meta["height"]!=1080
+            or meta["avg_frame_rate"]!="30/1" or float(meta["duration"])!=len(book)*3):
+        raise ValueError("Incomplete footage")
+    files[file.name]=sha(file)
+    save(dest/"video.json",dict(files=files,chapters=book,stream=meta,reference=sha(prior/"walk.glb"),
+                                model=sha(model/"actors.json")))
+    print(meta,flush=True)
+
+
+if __name__=="__main__":
+    parser=argparse.ArgumentParser()
+    for arg in ("src","model","dest"):parser.add_argument(arg)
+    args=parser.parse_args()
+    throttle(2)
+    movie(*(output_folder(path,"chariot_archer") for path in (args.src,args.model,args.dest)))

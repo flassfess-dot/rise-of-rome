@@ -93,7 +93,7 @@ def put(tree,data,values):
     return binary
 
 
-def encode(src,target,mesh,skin,shape,split,tri,uv,scale):
+def encode(src,target,mesh,skin,shape,split,tri,uv,scale,*,material=None):
     tree,data=read_glb(src)
     original=deepcopy(tree)
     item,=tree["meshes"]
@@ -102,6 +102,9 @@ def encode(src,target,mesh,skin,shape,split,tri,uv,scale):
     base=mesh.vertices[split]@TO_GLTF.T*scale
     streams=dict(POSITION=base,NORMAL=normals,TEXCOORD_0=uv,JOINTS_0=np.where(skin.weights[split]>0.,skin.ids[split],0),
                  WEIGHTS_0=skin.weights[split])
+    if material is not None:
+        if material.shape!=uv.shape:raise ValueError("Check second texture coordinates")
+        streams["TEXCOORD_1"]=material
     if set(streams)!=set(part["attributes"]):raise ValueError("Check surface attributes")
     values={part["indices"]:tri.reshape(-1,1)}
     values.update({slot:streams[key] for key,slot in part["attributes"].items()})

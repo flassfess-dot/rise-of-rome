@@ -63,7 +63,7 @@ def check(src,dest,ms):
     front={"chariot_archer":31.,"chariot":50.,"scythed_chariot":52.}[src.name]
     belly=inside&(v[:,2]/scale>=116.)&(v[:,2]/scale<=145.)&(v[:,1]/scale<front)
     cabin=[f for f,part in zip(faces,parts) if part["name"] in ("Wooden frame","Painted box",
-               "Wooden floor","Handrail","Trim","Supports","Front stays","Chariot and horse")]
+               "Wooden floor","Handrail","Trim","Supports","Front stays","Shafts","Chariot and horse")]
     cabin=np.vstack(cabin)
     floor_tris=merged[floor[welded].all(axis=1)]
     soles=np.flatnonzero(sole[lookup])
@@ -87,7 +87,7 @@ def check(src,dest,ms):
         if (sockets.shape!=(2,2,13) or np.any(labels[sockets]!=names.index("Front stays"))
                 or len(np.unique(sockets))!=sockets.size):
             raise ValueError("Check stay ends")
-        seat_faces=[faces[names.index(key)] for key in ("Horse","Handrail")]
+        seat_faces=[faces[names.index(key)] for key in (braces.get("target","Horse"),"Handrail")]
     if "overhang" in standing:
         with np.load(src/"standing.npz") as pack:
             tags=pack["roles"]
