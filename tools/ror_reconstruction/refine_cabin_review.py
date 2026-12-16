@@ -144,6 +144,10 @@ def draw(src,prior,dest,preview=False):
     if preview:
         for d in (0,8,16,24,12):picture(d,5).save(dest/f"draft{d}.png")
         return
+    encode(dest,picture,[sha(prior/"walk.glb"),report["source"],report["output"]])
+
+
+def encode(dest,picture,sources):
     directions=[0,16,24,8,4,20,12,28]
     tmp=dest/"compare.build.mp4"
     out=dest/"compare.mp4"
@@ -165,5 +169,5 @@ def draw(src,prior,dest,preview=False):
     if count!=720:raise ValueError("Missing frames")
     tmp.replace(out)
     save(dest/"compare.json",dict(views=directions,period=45,frames=count,fps=30,sha256=sha(out),
-        sources=[sha(prior/"walk.glb"),report["source"],report["output"]]))
+        sources=sources))
     print(out,count,flush=True)

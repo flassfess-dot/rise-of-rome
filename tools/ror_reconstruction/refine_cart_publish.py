@@ -130,7 +130,7 @@ def compare_samples(tile,candidate,rays):
     return matrix
 
 
-def export(previous,output,name,detail=False):
+def export(previous,output,name,detail=False,highlights=False):
     import json,csv
     from night_worker import sha,save,VALIDATOR
     from night_review import playback
@@ -153,7 +153,21 @@ def export(previous,output,name,detail=False):
     train=(rays[:,6].astype(int)%4)!=first
     cv=fit(tile,codes,rays[train],detail)
     fitted=fit(tile,codes,rays,detail)
+    extra={}
     held=np.arange(first,32,4)
+    if highlights:
+        from refine_cart_palette import reflectance_pass,blend_finish
+        if not detail:raise ValueError("Highlights require the detail pass")
+        def polish(base,r):
+            return blend_finish(base,reflectance_pass(base,r,codes),codes)
+        cv2=polish(cv,rays[train])
+        full=polish(fitted,rays)
+        evaluation=compare_samples(cv,cv2,rays)[held]
+        fitted_eval=compare_samples(fitted,full,rays)
+        if evaluation[:,0].mean()<=evaluation[:,1].mean() or not (fitted_eval[:,0]>fitted_eval[:,1]).all():
+            raise ValueError("Check held directions after the highlight pass")
+        extra=dict(highlights=dict(held=evaluation.tolist(),fit=fitted_eval.tolist()))
+        cv,fitted=cv2,full
     check=compare_samples(tile,cv,rays)[held]
     broad=compare_samples(tile,fitted,rays)
     if check[:,0].mean()<=check[:,1].mean() or not (broad[:,0]>broad[:,1]).all():
@@ -188,7 +202,7 @@ def export(previous,output,name,detail=False):
          source=sha(folder/"assembly.glb"),geometry=sha(src/"walk.glb"),period=seq.period,views=32,
          rigid_samples=int(np.rint(rays[:,5].astype(float).sum()*seq.period)),groups=len(rays),
          start=start,roles=sorted(np.unique(codes).tolist()),changed=int(np.any(after!=tex,axis=2).sum()),
-         detail=detail,held_directions=held.tolist(),held=check.tolist(),fit=broad.tolist(),
+         detail=detail,held_directions=held.tolist(),held=check.tolist(),fit=broad.tolist(),**extra,
          untouched_buffers=buffers,joints=checks["assembly"]["joints"],parts=checks["assembly"]["nodes"],
          files={p.name:sha(p) for p in (file,table,destination/"validation.json")}))
 
@@ -209,8 +223,9 @@ if __name__=="__main__":
     parser.add_argument("output")
     parser.add_argument("names",nargs="*")
     parser.add_argument("--detail",action="store_true",help="Retain more local contrast on registered woodwork")
+    parser.add_argument("--highlights",action="store_true",help="Refine visible highlights and painted surfaces")
     args=parser.parse_args()
     light()
     for name in args.names or UNITS:
         if name not in UNITS:raise ValueError("Check cart family")
-        export(args.previous,args.output,name,args.detail)
+        export(args.previous,args.output,name,args.detail or args.highlights,args.highlights)

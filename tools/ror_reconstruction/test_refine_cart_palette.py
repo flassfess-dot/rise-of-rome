@@ -96,6 +96,31 @@ class CartPaletteTests(unittest.TestCase):
         self.assertTrue(np.all(result[labels!=0,0]>old[labels!=0,0]))
         self.assertTrue(np.all(result[labels!=0,0]>result[labels!=0,2]))
 
+    def test_second_pass_keeps_deck_and_neighbours_and_limits_bright_rails(self):
+        from refine_cart_palette import blend_finish
+        codes=np.arange(7)[None,:]
+        base=np.full((1,7,3),64,np.uint8)
+        brighter=np.full_like(base,255)
+        out=blend_finish(base,brighter,codes)
+        np.testing.assert_array_equal(out[0,:2],base[0,:2])
+        np.testing.assert_array_equal(out[0,2],103)
+        np.testing.assert_array_equal(out[0,3],121)
+        np.testing.assert_array_equal(out[0,4:],103)
+        np.testing.assert_array_equal(base,64)
+        self.assertEqual(out.dtype,np.uint8)
+
+    def test_second_pass_keeps_chroma_within_material_bounds(self):
+        from refine_cart_palette import blend_finish
+        old=np.full((1,3,3),80,np.uint8)
+        new=np.full_like(old,[50,50,140])
+        codes=np.array([[2,3,4]])
+        result=blend_finish(old,new,codes)
+        np.testing.assert_array_equal(result[0,0],[60,60,100])
+        np.testing.assert_array_equal(result[0,1],[68,68,92])
+        np.testing.assert_array_equal(result[0,2],[68,68,92])
+        for bad in (codes[:,:1],codes+10,-codes):
+            with self.assertRaises(ValueError):blend_finish(old,new,bad)
+
     def test_limited_weight_for_oblique_board_views(self):
         codes=np.array([[1,2],[0,0]])
         samples=np.array([[0.,0.,40.,55.,91.,1.,0.]]*12+

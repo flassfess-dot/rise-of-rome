@@ -42,7 +42,7 @@ def crop(frames):
     return tuple(np.r_[low,high].tolist()),(round(k*w),round(k*h))
 
 
-def fixed(name,d,seq,shape):
+def fixed(name,d,seq,shape,posts=False):
     out=Image.new("RGB",(1920,1080),BG)
     title={"chariot_archer":"Колесница с лучником","chariot":"Обычная колесница","scythed_chariot":"Серпоносная колесница"}[name]
     pen=ImageDraw.Draw(out)
@@ -52,7 +52,8 @@ def fixed(name,d,seq,shape):
         pen.text((320+640*i,111),label,font=font(28,True),fill=col,anchor="mm")
         if i:pen.line((640*i,90,640*i,949),fill="#294252")
     pen.line((30,523,1890,523),fill="#39536b")
-    pen.text((34,537),"Сцепка, рама и передняя стенка кузова",font=font(22,True),fill=MUTED)
+    label="Боковые стойки, накладки и рама" if posts else "Сцепка, рама и передняя стенка кузова"
+    pen.text((34,537),label,font=font(22,True),fill=MUTED)
     pen.text((1884,538),"Увеличение 3×",font=font(21),fill=MUTED,anchor="ra")
     pen.line((30,960,1890,960),fill="#39536b")
     pen.text((35,981),"Совпадение силуэта     /     Ошибка цвета RGB",font=font(24,True),fill=WHITE)
@@ -60,6 +61,7 @@ def fixed(name,d,seq,shape):
              font=font(19),fill=MUTED)
     o=seq.orbit
     focus=[0.,10.,91.] if name=="chariot_archer" else [0.,33.,87.]
+    if posts:focus=[0.,46.,98.]
     mid=np.rint(o.basis(d,30)[:2]@focus+o.anchor).astype(int)
     return out,tuple(np.r_[mid-[101,63],mid+[101,63]].tolist()),shape
 
@@ -89,6 +91,8 @@ def render(previous,edition,name):
     path=base/"joinery.mp4"
     pending=path.with_suffix(".build.mp4")
     if path.exists():raise FileExistsError(path)
+    rig=json.loads((base/"colour.json").read_bytes())["rig"]
+    posts="posts" in json.loads((output_folder(rig,name)/"standing.json").read_bytes())
     unit=discover(ASSETS)[name]
     seq,before,first,digest=load(previous,unit)
     seq2,after,last,current=load(edition,unit)
@@ -106,7 +110,7 @@ def render(previous,edition,name):
             b=pairs(lib,seq,after,30,d)
             images=[(ref,left,right) for (ref,left),(_,right) in zip(a,b,strict=True)]
             if len(images)!=45:raise ValueError("Incomplete walk")
-            plate=fixed(name,d,seq,crop(images))
+            plate=fixed(name,d,seq,crop(images),posts)
             for p,pics in enumerate(images):
                 scores=np.array([similarity(pics[0],x) for x in pics[1:]])
                 if not np.allclose(scores,np.array([first[d,p],last[d,p]])[:,[0,2]],rtol=0.,atol=1.e-7):
@@ -143,7 +147,7 @@ def render(previous,edition,name):
                largest_drop=float(change[:,:,0].min()),largest_colour_loss=float(change[:,:,2].max()),
                totals=np.array([r[-4:] for r in records]).sum(0).tolist())
     for item in (path,table):files[item.name]=sha(item)
-    save(base/"joinery.json",dict(files=files,inputs=[digest,current],stats=stats,stream=probe))
+    save(base/"joinery.json",dict(files=files,inputs=[digest,current],stats=stats,stream=probe,posts=posts))
     print(path,stats,flush=True)
 
 

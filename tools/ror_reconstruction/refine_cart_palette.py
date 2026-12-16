@@ -219,3 +219,36 @@ def preserve_shading(tile,obs,codes,rays):
     value=np.rint(value.clip(0,255)).astype(np.uint8)
     mapped=levels(tile,value,rays,codes)
     return np.rint(value*.52+mapped*.48).astype(np.uint8)
+
+
+def reflectance_pass(base,rays,codes):
+    """Use a second robust pass with a modest weight on visible warm rail highlights."""
+    from refine_contours import gpu
+    from refine_color import refine
+    pos=np.rint(rays[:,:2]*(len(codes)-1)).astype(int)
+    role=codes[pos[:,1],pos[:,0]]
+    rgb=rays[:,2:5]
+    start=predict(base,rays)
+    mag=(start-rgb).mean(1)
+    severe=(np.abs((start-rgb)-mag[:,None]).max(1)>53.)
+    shine=np.clip((rgb.mean(1)-103.)/53.,0.,1.)*(rgb[:,0]>rgb[:,2]+28.)*(role==3)
+    weights=rays[:,5]*np.where(severe,.52,1.)*(1.+.7*shine)
+    return refine(base.copy(),gpu(np.column_stack([rays[:,:5],weights])),passes=38,diffusion=.08,anchor=.045,robust_floor=2.2)
+
+
+def blend_finish(base,opt,codes):
+    """Constrain lightness and chroma separately, leaving the deck and adjacent charts intact."""
+    if (np.any(codes<0) or np.any(codes>len(PARTS))
+            or codes.shape!=base.shape[:2] or base.shape!=opt.shape):
+        raise ValueError("Check stationary surface labels")
+    b=base.astype(float)
+    residual=opt-b
+    tone=residual.mean(2)
+    rgb=residual-tone[:,:,None]
+    allowed=codes>1
+    positive=np.where(codes==3,70.,48.)
+    max_tint=np.where(codes==2,25.,15.)
+    delta=tone.clip(-49.,positive)[:,:,None]+np.clip(rgb,-max_tint[:,:,None],max_tint[:,:,None])
+    result=b+delta*.82
+    result[~allowed]=b[~allowed]
+    return np.rint(result.clip(0.,255.)).astype(np.uint8)

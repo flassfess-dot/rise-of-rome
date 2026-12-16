@@ -88,6 +88,19 @@ def check(src,dest,ms):
                 or len(np.unique(sockets))!=sockets.size):
             raise ValueError("Check stay ends")
         seat_faces=[faces[names.index(key)] for key in ("Horse","Handrail")]
+    if "posts" in standing:
+        from refine_posts import layout
+        with np.load(src/"standing.npz") as pack:
+            tags=pack["roles"]
+        if not braces:raise ValueError("Check driver assembly")
+        supports=faces[names.index("Supports")]
+        timber=faces[names.index("Wooden frame")]
+        feet=[]
+        fittings=[]
+        for _,_,post,trims,n in layout(v/scale,tags):
+            feet.append(post)
+            for trim in trims:
+                fittings.append(np.r_[trim[:n],trim[-2]])
     for i in range(len(poses)+1):
         set_time(scene,i*ms)
         pts=np.vstack([coordinates(o.evaluated_get(graph)) for o in objects])
@@ -123,6 +136,14 @@ def check(src,dest,ms):
                     ends.append(min(tree.find_nearest(p[q])[3] for q in side)/scale)
             if not 0.<min(ends)<=max(ends)<1.:raise ValueError(f"Loose stay at {i}: {ends}")
             output[-1]["stay_distance_px"]=ends
+        if "posts" in standing:
+            distances=[]
+            for tri,groups in [(supports,fittings),(timber,feet)]:
+                tree=BVHTree.FromPolygons(pts,tri,all_triangles=True)
+                distances.extend(min(tree.find_nearest(p[q])[3] for q in group)/scale for group in groups)
+            if not 0.<min(distances)<=max(distances)<1.:
+                raise ValueError(f"Open support at {i}: {distances}")
+            output[-1]["post_distance_px"]=distances
     if any(s["crossings"] or not 1.94<s["gap_min_mm"]<=s["gap_max_mm"]<2.02 for s in output):
         raise ValueError(f"Assembly motion {output[:2]}")
     report=dict(joints=len(arm.data.bones),nodes=list(meshes),frames=len(poses),values=output,

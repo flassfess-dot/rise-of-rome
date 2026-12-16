@@ -10,7 +10,7 @@ from night_worker import save,sha
 from refine_source import ROOT
 
 
-def survey(seq,src,dest,phase):
+def survey(seq,src,dest,phase,output=None):
     lib=native(ROOT)
     record=json.loads((dest/"parts.json").read_bytes())
     if record["source"]!=sha(src/"walk.glb") or record["output"]!=sha(dest/"assembly.glb"):
@@ -65,6 +65,7 @@ def survey(seq,src,dest,phase):
                     mean=float(scores[d].mean()),lowest_phase=int(scores[d].argmin())))
         total+=excess
         missed+=missing
+    if output is not None:dest=output
     path=dest/"turn7.webp"
     table.save(path,lossless=True,method=3)
     report=dict(source=record["source"],assembly=record["output"],parts=parts,phase=phase,frames=len(points),

@@ -20,11 +20,21 @@ def stills(name,version,out):
     src=output_folder(version,name)
     directory=output_folder(out,name)
     if not (directory/"parts.json").is_file():raise ValueError("Publish assembly first")
-    lib=native(ROOT)
     seq=PixelCentre(discover(ASSETS)[name])
+    render_stills(seq,src,directory)
+    from refine_cart_error import survey
+    survey(seq,src,directory,PHASE)
+    print("Views",name,len(MODES)*32,flush=True)
+
+
+def render_stills(seq,src,directory,atlas=None):
+    lib=native(ROOT)
     path=src/"walk.glb"
     model=sha(path)
     v,_,faces,uv,rgb=read_mesh(path)
+    if atlas is not None:
+        if atlas.shape!=rgb.shape:raise ValueError("Different atlas size")
+        rgb=atlas
     from scipy.spatial import cKDTree
     with np.load(src/"standing.npz") as parts, np.load(src/"correction.npz") as data:
         error,ids=cKDTree(data["base"]).query(v/float(data["scale"]))
@@ -35,7 +45,7 @@ def stills(name,version,out):
     part=tags[faces[:,0]]
     actor=part=="Driver"
     masks=[np.ones(len(part),bool),~actor,actor,part=="Body",
-           np.isin(part,["Deck","Frame","Hitch","Drawbar"]),~np.isin(part,["Body","Rail","Upright","Trim"])]
+           np.isin(part,["Deck","Frame","Hitch","Drawbar"]),~np.isin(part,["Body","Rail","Upright","Trim","Brace"])]
     if not all(m.any() for m in masks):raise ValueError("Missing component")
     # Use the same camera and crop for the original, assembly, and each isolation.
     # Supersampling is only for the viewer. Published scores use native sprite resolution.
@@ -64,9 +74,6 @@ def stills(name,version,out):
         canvas.save(path,quality=95,method=3,lossless=i==0)
         info[path.name]=sha(path)
     save(directory/"stills.json",dict(files=info,phase=PHASE,source=model,tiles=size))
-    from refine_cart_error import survey
-    survey(seq,src,directory,PHASE)
-    print("Views",name,len(MODES)*32,flush=True)
 
 
 HTML="""<!doctype html>
@@ -183,6 +190,46 @@ choose(0);
 </script></body></html>"""
 
 
+def view_record(name,title,dest,verification,still):
+    if (verification["parts"]["source"]!=still["source"] or
+            set(still["files"])!={f"turn{i}.webp" for i in range(len(MODES)-1)} or
+            still["phase"]!=PHASE):raise ValueError("Wrong set of views")
+    for file,digest in {**verification["files"],**still["files"]}.items():
+        if sha(dest/file)!=digest:raise ValueError(f"{name}/{file} changed")
+    errors=json.loads((dest/"errors.json").read_bytes())
+    if (errors["source"]!=still["source"] or errors["phase"]!=PHASE or errors["frames"]!=45
+            or errors["assembly"]!=verification["parts"]["output"] or errors["image"]!=sha(dest/"turn7.webp")
+            or [r["direction"] for r in errors["views"]]!=list(range(32))):
+        raise ValueError("Check error maps")
+    names={"Wooden frame":"деревянная рама","Wooden floor":"настил","Driver":"возница с предметом в руке",
+           "Painted box":"окрашенный кузов","Wheel.R rim":"правое колесо","Wheel.L rim":"левое колесо",
+           "Horse":"лошадь","Hubs":"пара ступиц","Handrail":"поручень","Trim":"отделка",
+           "Supports":"боковые стойки","Front stays":"передние опоры","Drawbar":"дышло","Hitch":"сцепка","Horse.L":"левая лошадь","Horse.R":"правая лошадь"}
+    details=[]
+    for row in errors["views"]:
+        k=int(np.argmax(row["excess"]))
+        details.append(dict(score=row["mean"],missing=round(row["missing"]/45),extra=round(sum(row["excess"])/45),
+                            part=names[errors["parts"][k]],top=round(row["excess"][k]/45)))
+    for file in [*still["files"],"turn7.webp"]:
+        with Image.open(dest/file) as im:
+            im.load()
+            if im.size!=(8*still["tiles"],4*still["tiles"]):raise ValueError(file)
+    rec=verification["assembly"]
+    from refine_cabin_review import projection
+    src=output_folder(verification["source"],name)
+    source=json.loads((src/"report.json").read_bytes())["registration"]
+    cam=np.asarray(source["anchor"])-(source["size"]-still["tiles"])//2
+    pivot=[0.,37.,132.] if name=="chariot_archer" else [0.,55.,135.]
+    focus=[]
+    for d in range(32):
+        pos=(np.asarray(pivot)@projection(d*11.25,30).T)[:2]+cam
+        focus.append([*np.rint(pos-124.).clip(0,still["tiles"]-248).astype(int).tolist(),248])
+    return dict(name=name,title=title,focus=focus,errors=details,views=verification["views"],nodes=len(rec["nodes"]),
+        previous=verification["previous"]["mean"],now=verification["current"]["mean"],
+        oldColor=verification["previous"]["rgb_mae"],color=verification["current"]["rgb_mae"],gap=rec["minimum"],
+        hitch=rec.get("hitch_max_px"),size=still["tiles"])
+
+
 def gallery(out):
     directory=output_folder(out,"chariot").parent
     records=[]
@@ -190,43 +237,7 @@ def gallery(out):
         dest=directory/name
         verification=json.loads((dest/"verified.json").read_bytes())
         still=json.loads((dest/"stills.json").read_bytes())
-        if (verification["parts"]["source"]!=still["source"] or
-                set(still["files"])!={f"turn{i}.webp" for i in range(len(MODES)-1)} or
-                still["phase"]!=PHASE):raise ValueError("Wrong set of views")
-        for file,digest in {**verification["files"],**still["files"]}.items():
-            if sha(dest/file)!=digest:raise ValueError(f"{name}/{file} changed")
-        errors=json.loads((dest/"errors.json").read_bytes())
-        if (errors["source"]!=still["source"] or errors["phase"]!=PHASE or errors["frames"]!=45
-                or errors["assembly"]!=verification["parts"]["output"] or errors["image"]!=sha(dest/"turn7.webp")
-                or [r["direction"] for r in errors["views"]]!=list(range(32))):
-            raise ValueError("Check error maps")
-        names={"Wooden frame":"деревянная рама","Wooden floor":"настил","Driver":"возница с предметом в руке",
-               "Painted box":"окрашенный кузов","Wheel.R rim":"правое колесо","Wheel.L rim":"левое колесо",
-               "Horse":"лошадь","Hubs":"пара ступиц","Handrail":"поручень","Trim":"отделка",
-               "Supports":"группа накладок","Drawbar":"дышло","Hitch":"сцепка","Horse.L":"левая лошадь","Horse.R":"правая лошадь"}
-        details=[]
-        for row in errors["views"]:
-            k=int(np.argmax(row["excess"]))
-            details.append(dict(score=row["mean"],missing=round(row["missing"]/45),extra=round(sum(row["excess"])/45),
-                                part=names[errors["parts"][k]],top=round(row["excess"][k]/45)))
-        for file in [*still["files"],"turn7.webp"]:
-            with Image.open(dest/file) as im:
-                im.load()
-                if im.size!=(8*still["tiles"],4*still["tiles"]):raise ValueError(file)
-        rec=verification["assembly"]
-        from refine_cabin_review import projection
-        src=output_folder(verification["source"],name)
-        source=json.loads((src/"report.json").read_bytes())["registration"]
-        cam=np.asarray(source["anchor"])-(source["size"]-still["tiles"])//2
-        pivot=[0.,37.,132.] if name=="chariot_archer" else [0.,55.,135.]
-        focus=[]
-        for d in range(32):
-            pos=(np.asarray(pivot)@projection(d*11.25,30).T)[:2]+cam
-            focus.append([*np.rint(pos-124.).clip(0,still["tiles"]-248).astype(int).tolist(),248])
-        records.append(dict(name=name,title=title,focus=focus,errors=details,views=verification["views"],nodes=len(rec["nodes"]),
-            previous=verification["previous"]["mean"],now=verification["current"]["mean"],
-            oldColor=verification["previous"]["rgb_mae"],color=verification["current"]["rgb_mae"],gap=rec["minimum"],
-            hitch=rec.get("hitch_max_px"),size=still["tiles"]))
+        records.append(view_record(name,title,dest,verification,still))
     overview=""
     if (directory/"overview.json").is_file():
         video=json.loads((directory/"overview.json").read_bytes())

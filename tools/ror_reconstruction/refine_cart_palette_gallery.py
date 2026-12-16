@@ -98,6 +98,10 @@ def package(edition):
         paths.extend(archer/p for p in detail["files"])
         layout=layout.replace('<a href="materials.mp4">',
             '<a href="chariot_archer/joinery.mp4">Лучник крупно</a><a href="materials.mp4">')
+    if any((folder/name/"verified.json").is_file() for name in UNITS):
+        from refine_cart_inspect import page as parts_page
+        paths.extend(parts_page(folder,movie))
+        layout=layout.replace("<nav><a ",'<nav><a href="parts.html">Показать по частям</a><a ',1)
     page=layout.replace("%%SCORES%%",json.dumps(dataset,ensure_ascii=False,separators=(",",":")))
     index=folder/"index.html"
     index.write_text(page,encoding="utf-8")

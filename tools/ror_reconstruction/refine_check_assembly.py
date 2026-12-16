@@ -228,6 +228,51 @@ def check_finish(src,previous,meta,assembly,rig,raw,pack):
         return fitted
 
 
+def check_posts(src,previous,meta,assembly,rig,raw,pack):
+    """Check all four seats and replay the fitted cart from its verified parent."""
+    import trimesh
+    from scipy.spatial import cKDTree
+    from refine_coach_paint import field_map
+    from refine_posts import apply
+    from rig_gltf import read_mesh,accessor
+    stat=meta["posts"]
+    assert src.name=="chariot_archer" and previous.parent.name==stat["version"]
+    assert sha(previous/"walk.glb")==stat["source"]
+    parent=read(previous/"corrective.json")["standing"]
+    initial=output_folder(parent["braces"]["version"],src.name)
+    assert verified(initial)
+    for field in ("braces","finish","hitch","trace","fit","station","driver","driver_faces","rigid_structure","tile"):
+        assert parent[field]==meta[field]
+    old=Skin.load(previous/"skin.npz")
+    with np.load(previous/"standing.npz") as parts,np.load(previous/"correction.npz") as ref:
+        fitted=check_braces(previous,initial,parent,assembly,old,ref,parts)
+        faces=np.load(previous/"surface.npz")["f"]
+        model=trimesh.Trimesh(ref["base"],faces,process=False)
+        body,actual,info=apply(previous,model,old,ref["shape"],ref["points"],parts["roles"])
+        assert info==stat and np.array_equal(body.vertices,raw["base"])
+        assert np.array_equal(body.faces,np.load(src/"surface.npz")["f"])
+        assert np.array_equal(actual,raw["points"])
+        assert all(np.array_equal(ref[key],raw[key]) for key in ("shape","weights","scale"))
+        assert set(parts.files)==set(pack.files) and all(np.array_equal(parts[k],pack[k]) for k in parts.files)
+        assert all(np.array_equal(getattr(rig,k),value) for k,value in vars(old).items())
+        changed=np.isin(pack["roles"],["Upright","Trim"])
+        assert np.array_equal(ref["points"][:,~changed],actual[:,~changed])
+        gaps=np.asarray([r["post_distance_px"] for r in assembly["values"]])
+        assert gaps.shape==(46,12) and 0.<gaps.min()<=gaps.max()<1.
+        assembly.update(post_min_px=float(gaps.min()),post_max_px=float(gaps.max()))
+        scale=float(ref["scale"])
+        xyz,_,oldf,uv0,tex0=read_mesh(previous/"walk.glb")
+        xyz1,_,newf,uv1,tex1=read_mesh(src/"walk.glb")
+        assert np.array_equal(uv0,uv1) and np.array_equal(oldf,newf) and np.array_equal(tex0,tex1)
+        err,weld=cKDTree(model.vertices).query(xyz/scale)
+        assert err.max()<.0004 and np.max(np.linalg.norm(xyz1/scale-body.vertices[weld],axis=1))<.0004
+        tree,data=read_glb(src/"walk.glb")
+        key=tree["meshes"][0]["primitives"][0]["attributes"]["TEXCOORD_1"]
+        secondary=accessor(tree,data,key)
+        assert np.max(abs(secondary-field_map(src/"walk.glb",body,pack["roles"],rig,scale)[-1]))<1.e-6
+        return fitted
+
+
 def check_braces(src,previous,meta,assembly,rig,raw,pack):
     """Check that the only new motion belongs to two stays between the horse and handrail."""
     import trimesh
@@ -367,7 +412,9 @@ def check(name,version,output,compare=None):
             assert all(fit[key]==stats[key] for key in ("source","hash","evidence","before","after"))
             original=output_folder(stats.get("reference_version","coach_v627"),name)
             assert verified(original) and stats["hash"]==sha(fit_dir/"fit.npz") and stats["source"]==sha(original/"walk.glb")
-            if "braces" in meta:
+            if "posts" in meta:
+                calibrated=check_posts(src,previous,meta,assembly,rig,raw,pack)
+            elif "braces" in meta:
                 calibrated=check_braces(src,previous,meta,assembly,rig,raw,pack)
             elif "finish" in meta:
                 calibrated=check_finish(src,previous,meta,assembly,rig,raw,pack)
