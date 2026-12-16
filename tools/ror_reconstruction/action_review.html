@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="ru"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Колесницы · Четыре действия</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0a121b;color:#eaf3fb;font:16px/1.5 system-ui,sans-serif}
+main{width:min(100% - 34px,1350px);margin:24px auto 50px}
+h1,h2,p{margin:0 0 12px}h1{font-size:clamp(23px,3vw,34px);line-height:1.2}
+h2{font-size:23px;margin-top:28px}p{color:#b4c6d9;max-width:92ch}
+nav,header,.row,.bar{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header{justify-content:space-between}a{color:#8fedd4;text-decoration-thickness:1px;text-underline-offset:4px}a:hover{color:white}
+.bar{margin:20px 0 12px;justify-content:space-between}nav{gap:7px}
+button{color:#d8e6f4;border:1px solid #425464;border-radius:7px;background:#101d2a;padding:8px 13px;font:inherit;cursor:pointer}
+button[aria-pressed=true]{color:#0a2022;background:#79e3c9;border-color:#79e3c9;font-weight:650}
+button:hover{border-color:white}button:focus-visible,input:focus-visible,a:focus-visible{outline:2px solid #ffcd7c;outline-offset:3px}
+video{width:100%;display:block;border:1px solid #35495b;aspect-ratio:16/9;background:#0e1824;border-radius:8px}
+.row{margin:13px 0}input{flex:1;accent-color:#7ee6c7;min-width:100px}output{font-variant-numeric:tabular-nums}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+th,td{text-align:right;padding:11px 14px;border-bottom:1px solid #304457;white-space:nowrap}th{font-size:14px;color:#acc3d7;font-weight:550}
+th:first-child,td:first-child{text-align:left}th:first-child,td:first-child{padding-left:0}
+.scroll{overflow:auto}b{color:#7ee6c7;font-weight:600}.note{font-size:14px;margin:12px 0;color:#a8bed2}
+small{color:#f2cc86;font-size:15px}details{border-top:1px solid #304457;margin-top:28px;padding:18px 0}
+summary{cursor:pointer;font-size:19px;font-weight:600;margin-bottom:12px}
+footer{border-top:1px solid #304457;padding:18px 0 0}footer a{margin-right:20px}
+</style></head>
+<body><main>
+<header><h1>Как движется кузов колесницы</h1><nav><a href="actions.mp4">Видео · 48 с</a><a href="catalog.csv">Каталог анимаций</a></nav></header>
+<p>Три колесницы, 32 направления на каждую фазу. По 24 направлениям рассчитано движение, ещё восемь оставлены для проверки. Здесь показаны четыре, включая проверочное D02.</p>
+<div class="bar"><nav aria-label="Действие" id="moves"></nav><nav aria-label="Ракурс" id="angles"></nav></div>
+<video id="film" controls muted playsinline preload="metadata" poster="walk00.png" src="actions.mp4"></video>
+<div class="row"><button id="restart">С начала фрагмента</button><input id="frame" aria-label="Фаза" type="range" min="1" max="45" value="1"><output id="count"></output><a id="sample" href="walk00.png">Крупный план</a></div>
+<p id="info"></p>
+<h2>Движение · <span id="action"></span></h2>
+<p>Видимые участки сравниваются с первой фазой ходьбы на восьми контрольных направлениях. Чем меньше ошибка, тем точнее привязка. Цвет контура на видео показывает всю границу 3D-кузова, даже за возницей и колёсами.</p>
+<div class="scroll"><table><thead><tr><th>Кузов</th><th>Без совмещения</th><th>С движением</th><th>Фазы</th><th>Время фазы</th><th>Модель</th></tr></thead>
+<tbody id="motion"></tbody></table></div>
+<p class="note">Ошибка измеряется по RGB в шкале 0–255 с ограничением вклада одной точки до 90. Сравнение относится к корпусу. В GLB входят жёсткие детали, у них общий центр поворота. Возница, лошади и колёса на видео присутствуют в исходных спрайтах.</p>
+<h2>Выход за силуэт · <span id="pose"></span></h2>
+<p>Какая доля площади кузова попала на прозрачный фон исходного спрайта. Меньше — лучше. Считаем среднее по восьми контрольным направлениям. Если кузов скрыт за человеком или колесом, этот тест не проверяет его границу.</p>
+<div class="scroll"><table><thead><tr><th>Кузов</th><th>Без движения</th><th>С движением</th><th>Лучше / хуже</th><th>Все действия вместе</th></tr></thead>
+<tbody id="outline"></tbody></table></div>
+<p class="note">В столбце «Лучше / хуже» указано число проекций в выбранном действии. Последний столбец сравнивает доли для всех принятых фаз. <a href="silhouette.csv">Все 13 824 измерения</a></p>
+<h2>Когда другие позы помогают цвету</h2>
+<p>Числа показывают среднюю ошибку цвета на сопоставленных проекциях. Для трёх вариантов использованы одинаковые контрольные направления. Исходная геометрия и первоначальная текстура строились по всем 32 ракурсам ходьбы.</p>
+<div class="scroll"><table><thead><tr><th>Кузов</th><th>Исходная окраска</th><th>Только ходьба</th><th>Четыре действия</th><th>Оставили</th></tr></thead><tbody>%%FUSION%%</tbody></table></div>
+<p class="note">Каждое действие получает одинаковый вес. Падение участвует первыми девятью фазами. Результат с дополнительными позами принимается только при выигрыше у обоих вариантов. Это внутренняя проверка, она не оценивает совпадение силуэта всего юнита.</p>
+<h2>Новые наблюдения поверхности</h2>
+<div class="scroll"><table><thead><tr><th>Кузов</th><th>Кандидаты на изображениях</th><th>Разные точки UV</th><th>Не видны в ходьбе</th><th>Из двух и более ракурсов</th></tr></thead><tbody>%%COVERAGE%%</tbody></table></div>
+<p class="note">Кандидат появляется, когда в ходьбе участок закрыт, а в атаке и начале падения на том же месте виден согласованный цвет. Несколько лучей камеры могут приходиться на один пиксель текстуры. Последний столбец показывает более надёжные наблюдения. Сами по себе они ещё не доказывают форму детали.</p>
+<details open><summary>Как читать результат и продолжать реконструкцию</summary>
+<p>Покачивание рамы измеряется относительно среднего положения при ходьбе. Для каждого действия в GLB сохранён собственный темп. При падении экспорт обрывается до потери привязки. Статичный последний кадр во всех 32 направлениях совпал с концом падения для каждой из трёх колесниц.</p>
+<p>Для полной сборки понадобятся отдельные траектории колёс, лошадей и возницы. Ноги должны сохранять контакт с настилом, а руки и торс следовать своей позе. Для позднего падения нужны новые привязки к отделившимся деталям.</p>
+</details>
+<footer><a href="measurements.csv">Замеры по фазам</a><a href="catalog.csv">Исходные клипы</a><a href="METHOD.md">Методика</a></footer>
+</main><script>
+const data=%%RECORDS%%, chapter=%%CHAPTERS%%
+const el=id=>document.getElementById(id)
+const video=el('film'),slider=el('frame')
+const captions={walk:"Ходьба",idle:"Покой",attack:"Атака",death:"Начало падения"}
+const actionKeys=Object.keys(captions),directions=[0,8,24,2]
+let current=-1
+function controls(id,choices,labels,choose){
+  return choices.map((value,i)=>{
+    const button=document.createElement("button")
+    button.textContent=labels[i]
+    button.onclick=()=>choose(value)
+    el(id).append(button)
+    return button
+  })
+}
+const move=controls("moves",actionKeys,Object.values(captions),key=>jump(chapter[current].view,key))
+const angle=controls("angles",directions,["D00 · сбоку","D08 · спереди","D24 · сзади","D02 · проверка"],d=>jump(d,chapter[current].clip))
+function fmt(num,k=2){return Number(num).toFixed(k).replace(".",",")}
+function update(t){
+ const j=Math.min(chapter.length-1,Math.max(0,Math.floor(t/3)))
+ const c=chapter[j]
+ if(current!==j){
+  current=j
+  move.forEach((b,i)=>b.setAttribute("aria-pressed",String(actionKeys[i]===c.clip)))
+  angle.forEach((b,i)=>b.setAttribute("aria-pressed",String(directions[i]===c.view)))
+  el("info").textContent=c.clip==="death"?"Показаны фазы 1–9 из 45 при скорости 3 фазы в секунду. Позднее отделившиеся детали требуют собственного отслеживания.":"Показаны все 45 фаз со скоростью 15 фаз в секунду. В моделях сохранено время из таблицы игры."
+  el("sample").href=c.clip+String(c.view).padStart(2,"0")+".png"
+  el("action").textContent=captions[c.clip].toLowerCase()
+  el("motion").innerHTML=data.map(item=>{
+   const a=item.actions[c.clip]
+   return '<tr><td>'+item.label+'</td><td>'+fmt(a.before)+'</td><td><b>'+fmt(a.after)+'</b></td><td>'+a.count+' / 45</td><td>'+fmt(a.ms,3)+' мс</td><td><a href="'+item.name+'/body.glb" download="'+item.name+'_body.glb">GLB ↓</a></td></tr>'
+  }).join("")
+  el("pose").textContent=captions[c.clip].toLowerCase()
+  el("outline").innerHTML=data.map(item=>{
+   const a=item.actions[c.clip].outline, all=item.overall
+   const value=x=>fmt(100*x,3)+' %'
+   const color=a.after>a.before?"#ffc88b":"#7ee6c7"
+   return '<tr><td>'+item.label+'</td><td>'+value(a.before)+'</td><td style="color:'+color+'">'+value(a.after)+'</td><td>'+a.better+' / '+a.worse+'</td><td>'+value(all.before)+' → '+value(all.after)+'</td></tr>'
+  }).join("")
+  slider.max=c.frames
+ }
+ const p=Math.min(c.frames,1+Math.floor((t-c.start)*c.frames/3))
+ slider.value=p
+ el("count").textContent="Фаза "+p+" / "+c.frames
+}
+function jump(view,key){
+ const c=chapter.find(c=>c.view===view&&c.clip===key)
+ video.pause()
+ video.currentTime=c.start+.001
+ update(video.currentTime)
+}
+slider.oninput=()=>{
+ const c=chapter[current]
+ video.pause()
+ video.currentTime=c.start+(Number(slider.value)-.5)*3/c.frames
+ update(video.currentTime)
+}
+el("restart").onclick=()=>{video.currentTime=chapter[current].start;video.play()}
+video.ontimeupdate=()=>update(video.currentTime)
+video.onseeked=video.ontimeupdate
+video.onplay=()=>{function tick(){update(video.currentTime);if(!video.paused)requestAnimationFrame(tick)}tick()}
+update(0)
+</script></body></html>

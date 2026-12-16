@@ -1,4 +1,4 @@
-"""Read the indexed main layer of an AoE DE 4.0X sprite sheet."""
+"""Read indexed main layers of AoE DE 4.0X and 4.1X sprites."""
 from pathlib import Path
 import struct
 
@@ -23,6 +23,8 @@ def decode_frame(sheet, header, normal, player, palette_id):
     commands, edges, _, flags, width, height, hx, hy = struct.unpack_from("<4I4i", sheet, header)
     if flags >> 16 != palette_id or width <= 0 or height <= 0 or flags & 7 == 7:
         raise ValueError(f"Unexpected indexed-frame format at byte {header}")
+    # In 4.1X the index is preceded by a per-pixel decay value.
+    step = 2 if sheet[:4] == b'4.1X' else 1
     rgba = np.zeros((height, width, 4), dtype=np.uint8)
     for y in range(height):
         x, right = struct.unpack_from("<HH", sheet, edges + 4 * y)
@@ -58,12 +60,12 @@ def decode_frame(sheet, header, normal, player, palette_id):
                 continue
             colors = player if low in (6, 10) else normal
             if low in (7, 10):
-                rgba[y, x:x + count] = colors[sheet[pos]]
-                pos += 1
+                rgba[y, x:x + count] = colors[sheet[pos+step-1]]
+                pos += step
             else:
-                indices = np.frombuffer(sheet, dtype=np.uint8, count=count, offset=pos)
+                indices = np.frombuffer(sheet, dtype=np.uint8, count=step*count, offset=pos)[step-1::step]
                 rgba[y, x:x + count] = colors[indices]
-                pos += count
+                pos += count*step
             x += count
         if x != row_end:
             raise ValueError(f"Incomplete SLP row {y}")

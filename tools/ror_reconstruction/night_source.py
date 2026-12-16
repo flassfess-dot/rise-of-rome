@@ -45,18 +45,27 @@ class Unit:
         return folder / "01_units.pal", folder / "playercolor_blue.pal"
 
 
+def graphic_record(path, records, search):
+    """Case-fold names only. Numeric fields must come from the untouched binary."""
+    key = (path.stem.lower()[:-2] + "<x#>").encode()
+    offset = search.find(key)
+    if offset < 0:
+        return None
+    return struct.unpack_from("<HHff", records, offset + len(key) + 25)
+
+
 def discover(assets):
-    records = zlib.decompress((assets.parent / "Data/empires.dat").read_bytes(), -15).lower()
+    records = zlib.decompress((assets.parent / "Data/empires.dat").read_bytes(), -15)
+    search = records.lower()
     result = {}
     for p in sorted((assets / "SLP").glob("*_x4.SLP")):
         m = re.fullmatch(r"([au])_all_(.+)_(?:walk|trot)a{0,2}_x4", p.stem.lower())
         if not m:
             continue
-        key = (p.stem.lower()[:-2] + "<x#>").encode()
-        offset = records.find(key)
-        if offset < 0:
+        record = graphic_record(p, records, search)
+        if record is None:
             continue
-        n, views, _, seconds = struct.unpack_from("<HHff", records, offset + len(key) + 25)
+        n, views, _, seconds = record
         kind, name = m.groups()
         if views != 32 or not 1 <= n <= 120 or not 0 < seconds < 1 or name in result:
             raise ValueError(f"Check empires.dat record for {p.name}")

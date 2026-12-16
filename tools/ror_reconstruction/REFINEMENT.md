@@ -2324,3 +2324,51 @@ python refine_asset_diagnose.py combined890 compare_v891 chariot_archer chariot 
 python refine_asset_gallery.py combined890 compare_v891 --reuse compare_v765
 python refine_asset_movie.py compare_v891
 ```
+
+## Общие данные из нескольких действий
+
+Методика, границы пилотной версии и результаты по трём колесницам
+описаны в [ACTIONS.md](ACTIONS.md). Воспроизводимый запуск из каталога
+скриптов использует свежие имена каталогов вывода. Предварительно
+нужны проверенные файлы `paint_v889`, их исходные риги и локальные SLP.
+
+```powershell
+python refine_actions.py actions_v910
+python refine_action_track.py actions_v910 paint_v889 motion_v908 chariot_archer
+python refine_action_track.py actions_v910 paint_v889 motion_v902 chariot scythed_chariot
+python refine_action_fusion.py motion_v908 chariot_archer
+python refine_action_fusion.py motion_v902 chariot scythed_chariot
+python refine_action_coverage.py motion_v908 chariot_archer
+python refine_action_coverage.py motion_v902 chariot scythed_chariot
+python refine_action_export.py motion_v908 actions_v909 chariot_archer
+python refine_action_export.py motion_v902 actions_v909 chariot scythed_chariot
+python refine_action_review.py actions_v909
+python refine_action_silhouette.py actions_v909
+python refine_action_gallery.py actions_v909 actions_v910 --output actions_v915
+```
+
+Выбранные листы этих трёх юнитов и время каждой фазы совпали
+в предварительном и исправленном каталоге. При подготовке галереи
+каждая запись сверяется полностью. В рабочем каталоге сохраняются
+массивы с исходными фрагментами изображений, параметры камер и
+промежуточные расчёты. В переносимый архив включаются только
+видео, примеры, таблицы, модели, методика и результаты проверок.
+
+В `night_source.graphic_record` поиск ключей и чтение чисел разделены.
+Прежде приведение всего файла к нижнему регистру меняло отдельные
+байты в числовых полях. В 37 записях сопоставленных действий это
+влияло на длительность фазы. Для сравнения сохранены обе версии
+каталога. Команда для проверки уже экспортированного архива приведена ниже.
+
+```powershell
+python refine_action_retime.py combined890 combined912
+```
+
+В новом архиве 40 GLB совпадают побайтно с предыдущими. Для гоплита
+время цикла исправлено с 0,687891 до 0,600000 с, для фаланги
+с 0,66000175 до 0,660000 с. Проверены все нормированные моменты,
+неизменность прочих данных и положение каждой вершины на ключах.
+Результаты в `combined912_clock.json`. У ранних отдельных моделей жреца
+и льва время уже было правильным. Галерея `compare_v891` рассчитана
+по исходным ключам и показывает те же позы. Файлы с обновлённым
+временем хранятся в `combined912_models.zip`.
