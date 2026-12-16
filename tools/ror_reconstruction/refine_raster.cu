@@ -202,6 +202,25 @@ __device__ bool piercing(P a,P b,P v,P u,P w){
     float t=dp(e2,q)/det;
     return t>0.f && t<1.f;
 }
+__device__ void test_pair(int i,int k,int j,Box box,const Box* boxes,const int* faces,
+                          const P* xyz,int* rows,int* count,int size) {
+    const int* left=faces+3*i;
+    P a=xyz[left[0]],b=xyz[left[1]],c=xyz[left[2]];
+    Box q=boxes[k];
+    if(q.r>box.r||(q.r==box.r&&k>=i))return;
+    if(q.low.x>box.high.x||q.low.y>box.high.y||q.low.z>box.high.z||
+       box.low.x>q.high.x||box.low.y>q.high.y||box.low.z>q.high.z)return;
+    const int* right=faces+3*k;
+    bool shared=false;
+    for(int u=0;u<3;u++)for(int v=0;v<3;v++)shared|=left[u]==right[v];
+    if(shared)return;
+    P d=xyz[right[0]],e=xyz[right[1]],f=xyz[right[2]];
+    if(piercing(a,b,d,e,f)||piercing(b,c,d,e,f)||piercing(c,a,d,e,f)||
+       piercing(d,e,a,b,c)||piercing(e,f,a,b,c)||piercing(f,d,a,b,c)){
+        int at=atomicAdd(count,1);
+        if(at<size){rows[at*3]=j;rows[at*3+1]=i;rows[at*3+2]=k;}
+    }
+}
 extern "C" __global__ void crossings(const P* xyz,const int* faces,const int* head,const int* next,
                                     const Box* boxes,int* rows,int* count,int n,int nf,int bins,int size) {
     int i=blockDim.x*blockIdx.x+threadIdx.x;
@@ -209,28 +228,23 @@ extern "C" __global__ void crossings(const P* xyz,const int* faces,const int* he
     int j=blockIdx.z;
     xyz+=j*n;boxes+=j*nf;head+=j*bins;next+=j*nf;
     Box box=boxes[i];
-    const int* left=faces+3*i;
-    P a=xyz[left[0]],b=xyz[left[1]],c=xyz[left[2]];
+    // A long thin face can cover more hash buckets than the whole mesh
+    // has triangles. Compare it to every box once in that case.
+    const float cells=(grid(box.high.x+box.r)-grid(box.low.x-box.r)+1.f)*
+                      (grid(box.high.y+box.r)-grid(box.low.y-box.r)+1.f)*
+                      (grid(box.high.z+box.r)-grid(box.low.z-box.r)+1.f);
+    if(cells>nf){
+        for(int k=0;k<nf;k++)test_pair(i,k,j,box,boxes,faces,xyz,rows,count,size);
+        return;
+    }
     for(int z=grid(box.low.z-box.r);z<=grid(box.high.z+box.r);z++)
     for(int y=grid(box.low.y-box.r);y<=grid(box.high.y+box.r);y++)
     for(int x=grid(box.low.x-box.r);x<=grid(box.high.x+box.r);x++){
         int idx=bucket(x,y,z,bins);
         for(int k=head[idx];k>=0;k=next[k]){
             Box q=boxes[k];
-            if(q.r>box.r||(q.r==box.r&&k>=i))continue;
-            if(q.low.x>box.high.x||q.low.y>box.high.y||q.low.z>box.high.z||
-               box.low.x>q.high.x||box.low.y>q.high.y||box.low.z>q.high.z)continue;
             if(grid(q.mid.x)!=x||grid(q.mid.y)!=y||grid(q.mid.z)!=z)continue;
-            const int* right=faces+3*k;
-            bool shared=false;
-            for(int u=0;u<3;u++)for(int v=0;v<3;v++)shared|=left[u]==right[v];
-            if(shared)continue;
-            P d=xyz[right[0]],e=xyz[right[1]],f=xyz[right[2]];
-            if(piercing(a,b,d,e,f)||piercing(b,c,d,e,f)||piercing(c,a,d,e,f)||
-               piercing(d,e,a,b,c)||piercing(e,f,a,b,c)||piercing(f,d,a,b,c)){
-                int at=atomicAdd(count,1);
-                if(at<size){rows[at*3]=j;rows[at*3+1]=i;rows[at*3+2]=k;}
-            }
+            test_pair(i,k,j,box,boxes,faces,xyz,rows,count,size);
         }
     }
 }

@@ -87,7 +87,7 @@ def project_shape(shapes,field,base,weights,mesh_v,new,bad_faces,bad_edges):
 
 
 @torch.no_grad()
-def guard(mesh,skin,delta,tick,samples=16,gradual=False,locked=None,reference=None,pinned=None):
+def guard(mesh,skin,delta,tick,samples=16,gradual=False,locked=None,reference=None,pinned=None,constant=False,detector=detect):
     if samples!=16 or len(delta)>24:raise ValueError("Invalid corrective precision")
     k=Kernels()
     field=affine(skin,samples)
@@ -97,7 +97,7 @@ def guard(mesh,skin,delta,tick,samples=16,gradual=False,locked=None,reference=No
     f=gpu(mesh.faces,torch.int32)
     faces=f.long()
     edges=gpu(edge_faces(mesh.faces)[:,:2],torch.long)
-    if len(detect(k,base.contiguous(),f)):raise ValueError("Requires a clean clip at all samples")
+    if len(detector(k,base.contiguous(),f)):raise ValueError("Requires a clean clip at all samples")
     shapes=gpu(delta).clone()
     # Do not let a local displacement move the planted foot appreciably.
     contact=(base[:,:,2]-base[:,:,2].amin(1,keepdim=True)).amin(0)
@@ -114,10 +114,12 @@ def guard(mesh,skin,delta,tick,samples=16,gradual=False,locked=None,reference=No
     faded=torch.zeros(len(v),device=v.device)
     history=[]
     for it in range(36 if gradual else 10):
+        if constant:
+            shapes.copy_(shapes.mean(0,keepdim=True).expand_as(shapes))
         if pinned is not None:
             shapes[:,pinned]=anchor[:,pinned]
         xyz=poses(field,base,weights,shapes)
-        pairs=detect(k,xyz.contiguous(),f)
+        pairs=detector(k,xyz.contiguous(),f)
         bad=torch.zeros(len(v),device=v.device,dtype=torch.bool)
         if len(pairs):bad[faces[pairs[:,1:]].flatten()]=True
         offset=xyz[::samples]-base[::samples]

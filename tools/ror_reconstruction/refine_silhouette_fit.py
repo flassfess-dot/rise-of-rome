@@ -60,7 +60,7 @@ def constrain(faces,weights,contacts,budget,delta):
 
 
 @torch.no_grad()
-def optimize(seq,mesh,skin,original,weights,points,selected,steps,cap,log,focus=False):
+def optimize(seq,mesh,skin,original,weights,points,selected,steps,cap,log,focus=False,constant=False,margin=.0007,detector=detect):
     model=Silhouettes(seq,30,mesh)
     field=affine(skin,1)
     a=field[...,:3].contiguous()
@@ -80,7 +80,9 @@ def optimize(seq,mesh,skin,original,weights,points,selected,steps,cap,log,focus=
     initial=pose(start)
     if np.max(abs(initial.cpu().numpy()-points))>.001:raise ValueError("Incorrect baseline trajectory")
     def clip(q):
-        return start+bound(bound(q,caps)-start,budget)
+        if constant:q=q.mean(0,keepdim=True).expand_as(q)
+        radii=budget.amin(0,keepdim=True) if constant else budget
+        return start+bound(bound(q,caps)-start,radii)
     cur=start.clone()
     best=None
     history=[]
@@ -88,7 +90,7 @@ def optimize(seq,mesh,skin,original,weights,points,selected,steps,cap,log,focus=
         frac=i/steps
         p=pose(cur)
         if i%10==0 or i==steps:
-            contacts=detect(model.k,p,model.faces)
+            contacts=detector(model.k,p,model.faces)
             if not i and len(contacts):raise ValueError("Contacts in source keys")
             if len(contacts):
                 constrain(model.faces,w,contacts,budget,cur-start)
@@ -102,7 +104,7 @@ def optimize(seq,mesh,skin,original,weights,points,selected,steps,cap,log,focus=
                 worst=int(ref.min(0).values.argmin())
                 gap=(ref.median(1).values-ref[:,worst]-.02).clamp(0,1.)
             side,_=model.forces(p,limit=1.5,fine=2.28+1.72*(1-(1.-frac)**1.85),indices=[worst])
-            down=(ref[:,worst]-score[:,worst]+.0007).clamp_min(0.)
+            down=(ref[:,worst]-score[:,worst]+margin).clamp_min(0.)
             gain=(gap*25.+down*1200.).clamp_max(25.)
             grad+=side*(gain/32.)[:,None,None]
         if i%10==0 or i==steps:
@@ -165,7 +167,7 @@ def inputs(row,unit):
     return src,seq,chariot
 
 
-def fit(row,unit,dest,steps,cap,focus=False):
+def fit(row,unit,dest,steps,cap,focus=False,margin=.0007):
     start=time.monotonic()
     name=row[0]
     def log(*a):print(name,round(time.monotonic()-start,1),*a,flush=True)
@@ -173,17 +175,31 @@ def fit(row,unit,dest,steps,cap,focus=False):
     scale=seq.orbit.meters_per_pixel
     mesh=load_surface(src,scale)
     skin=Skin.load(src/"skin.npz")
-    with np.load(src/"correction.npz") as pack:
-        old,orig,w=pack["points"],pack["shape"],pack["weights"]
-        if (not np.array_equal(pack["base"],mesh.vertices) or pack["scale"]!=scale or
-                not np.array_equal(w,schedule(seq.period,len(orig)))):raise ValueError("Check pose basis")
-    roles=None
-    if chariot:
-        with np.load(src/"standing.npz") as pack:roles=pack["roles"]
-    active=editable(mesh.vertices,old,orig,roles)
-    proposal,history,best,k=optimize(seq,mesh,skin,orig,w,old,active,steps,cap,log,focus)
+    from refine_silhouette_basis import STATIC,initialize
+    existing=(src/"correction.npz").is_file()
+    constant=not existing and name in STATIC
+    if existing:
+        with np.load(src/"correction.npz") as pack:
+            old,orig,w=pack["points"],pack["shape"],pack["weights"]
+            if (not np.array_equal(pack["base"],mesh.vertices) or pack["scale"]!=scale or
+                    not np.array_equal(w,schedule(seq.period,len(orig)))):raise ValueError("Check pose basis")
+        roles=None
+        if chariot:
+            with np.load(src/"standing.npz") as pack:roles=pack["roles"]
+        active=editable(mesh.vertices,old,orig,roles)
+    else:
+        basis,active=initialize(src,mesh,scale,skin)
+        old,orig,w=basis["points"],basis["shape"],basis["weights"]
+    hull=hull_check=None
+    detector=detect
+    if name=="trireme":
+        from refine_silhouette_basis import FixedHull
+        hull=FixedHull(mesh,skin,active)
+        if np.any(orig[:,hull.rigid]):raise ValueError("Reference hull changes")
+        detector=hull.contacts
+    proposal,history,best,k=optimize(seq,mesh,skin,orig,w,old,active,steps,cap,log,focus,constant,margin,detector)
     torch.cuda.empty_cache()
-    metadata=read(src/"corrective.json")
+    metadata=read(src/"corrective.json") if existing else {}
     contact=(metadata.get("interval") or metadata.get("coverage") or {}).get("times",[])
     times=windows(np.array(contact)[:,None],seq.period) if contact else []
     rigid=None
@@ -191,7 +207,8 @@ def fit(row,unit,dest,steps,cap,focus=False):
         from refine_attachment import frozen_groups
         rigid,_=frozen_groups(mesh,skin,orig,metadata["attachment"])
     for attempt in range(9):
-        q,xyz,checks=guard(mesh,skin,proposal,log,reference=orig,gradual=True,pinned=~active)
+        q,xyz,checks=guard(mesh,skin,proposal,log,reference=orig,gradual=True,pinned=~active,constant=constant,detector=detector)
+        if constant and np.any(q!=q[:1]):raise ValueError("Inconsistent static corrections")
         if not np.array_equal(q[:,~active],orig[:,~active]):raise ValueError("Changed fixed control")
         torch.cuda.empty_cache()
         hit=sweep(k,mesh,skin,q,128)
@@ -204,6 +221,11 @@ def fit(row,unit,dest,steps,cap,focus=False):
             proof=dict(source=contact,check=sorted({int(t)*8 for t in whole}|set(map(int,fine))))
             log("rigid body candidates for Blender",proof["check"])
         hit=np.vstack([hit,local])
+        if hull:
+            if np.any(q[:,hull.rigid]):raise ValueError("Altered hull")
+            keep,hull_check=hull.check(hit)
+            log("rigid hull",hull_check)
+            hit=hit[keep]
         bad=np.flatnonzero(np.max(np.linalg.norm(xyz-old,axis=2),axis=0)>cap+.0002)
         if not len(hit) and not len(bad):break
         affected=np.union1d(mesh.faces[hit[:,1:]].ravel(),bad)
@@ -218,8 +240,8 @@ def fit(row,unit,dest,steps,cap,focus=False):
     if not np.isfinite(q).all() or np.array_equal(q,orig):raise ValueError("No valid change")
     dest.mkdir(parents=True,exist_ok=False)
     np.savez(dest/"correction.npz",base=mesh.vertices,shape=q,weights=w,points=xyz,scale=scale)
-    proof=dict(source=row[-1],rig=src.parent.name,rigid_check=proof,original=sha(src/"walk.glb"),
-               correction=sha(dest/"correction.npz"),steps=steps,cap=cap,focus=focus,best=best,history=history,
+    proof=dict(source=row[-1],rig=src.parent.name,rigid_check=proof,hull_check=hull_check,original=sha(src/"walk.glb"),
+               correction=sha(dest/"correction.npz"),steps=steps,cap=cap,focus=focus,margin=margin,constant=constant,best=best,history=history,
                checks=checks,samples=128*seq.period,local=len(times),protected=int((~active).sum()),
                seconds=time.monotonic()-start,maximum=float(np.max(np.linalg.norm(xyz-old,axis=2))))
     save(dest/"fit.json",proof)
@@ -232,9 +254,11 @@ if __name__=="__main__":
     parser.add_argument("output")
     parser.add_argument("names",nargs="+")
     parser.add_argument("--focus",action="store_true")
+    parser.add_argument("--margin",type=float,default=.0007)
     parser.add_argument("--steps",type=int,default=300)
     parser.add_argument("--cap",type=float,default=.48)
     args=parser.parse_args()
+    if not 0<=args.margin<=.01:parser.error("Check margin")
     if args.steps<10 or not 0.<args.cap<1.:parser.error("Check steps or cap")
     light()
     units=discover(ASSETS)
@@ -244,9 +268,9 @@ if __name__=="__main__":
         dest=output_folder(args.output,name)
         if dest.exists():
             proof=read(dest/"fit.json")
-            if (proof.get("focus",False)!=args.focus or proof["source"]!=row[-1] or proof["steps"]!=args.steps or proof["cap"]!=args.cap
+            if (proof.get("margin",.0007)!=args.margin or proof.get("focus",False)!=args.focus or proof["source"]!=row[-1] or proof["steps"]!=args.steps or proof["cap"]!=args.cap
                     or proof["correction"]!=sha(dest/"correction.npz")):raise ValueError("Conflicting prior solution")
             print("already fitted",name,flush=True)
             continue
-        fit(row,units[name],dest,args.steps,args.cap,args.focus)
+        fit(row,units[name],dest,args.steps,args.cap,args.focus,args.margin)
         torch.cuda.empty_cache()

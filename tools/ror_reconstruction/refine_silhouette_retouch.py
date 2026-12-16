@@ -19,26 +19,40 @@ from refine_source import ASSETS,ROOT,discover,output_folder
 from rig_gltf import read_mesh
 
 
-def restain(row,unit,folder,dest):
+def restain(row,unit,folder,dest,detail=False,integer=False):
     record=read(folder/"result.json")
     src,seq,cart=inputs(row,unit)
     if cart or row[-1]!=record["source"] or any(sha(folder/f)!=h for f,h in record["files"].items()):
         raise ValueError("Check prior export")
-    with np.load(src/"correction.npz") as original:
+    if (src/"correction.npz").is_file():
+        with np.load(src/"correction.npz") as original:
+            vertex=original["base"]
+            moving=editable(vertex,original["points"],original["shape"])
+    else:
+        from refine_silhouette_basis import initialize
+        from refine_polish import load_surface
+        scale=seq.orbit.meters_per_pixel
+        original,moving=initialize(src,load_surface(src,scale),scale)
         vertex=original["base"]
-        moving=editable(vertex,original["points"],original["shape"])
     mesh=folder/"surface.glb"
     xyz,_,faces,uv,_=read_mesh(mesh)
     gap,weld=cKDTree(vertex).query(xyz/seq.orbit.meters_per_pixel)
     if gap.max()>.0004 or len(np.unique(weld))!=len(vertex):raise ValueError("Incorrect weld")
     rays,raw=samples(seq,30,mesh,rows=seq.period,cap=seq.period*32*seq.orbit.canvas_size**2)
     mask=colour_mask(len(raw),uv,faces,moving[weld])
-    proposed=refine(raw,rays,passes=118,diffusion=.02,anchor=.0006,robust_floor=.68)
+    if detail:
+        proposed=refine(raw,rays,passes=184,diffusion=.006,anchor=.00018,robust_floor=.36)
+    else:
+        proposed=refine(raw,rays,passes=118,diffusion=.02,anchor=.0006,robust_floor=.68)
+    limit=82 if detail else 55
     count=len(rays)
+    paint=raw.copy()
+    paint[mask]=raw[mask]+np.clip(proposed[mask].astype(int)-raw[mask],-limit,limit)
+    if integer:
+        from refine_silhouette_integer import integer_fit
+        paint=integer_fit(paint,rays,mask,raw,limit)
     del rays
     torch.cuda.empty_cache()
-    paint=raw.copy()
-    paint[mask]=raw[mask]+np.clip(proposed[mask].astype(int)-raw[mask],-55,55)
     source=folder/"walk.glb"
     before=playback(source)
     if np.any(raw[~mask]!=before[3][~mask]):raise ValueError("Reference protected mask differs")
@@ -62,7 +76,7 @@ def restain(row,unit,folder,dest):
     record["summary"]["better_rgb"]=int((new[:,:,2]<scores[:,:,0,2]).sum())
     record["texture"]=dict(checked=sha(folder/"result.json"),reviewed=sha(source),
                            observed=count,pixels=int(np.any(paint!=raw,axis=2).sum()),
-                           limit=55,before=best,after=now,fixed_views=fixed)
+                           limit=limit,detail=detail,integer=integer,before=best,after=now,fixed_views=fixed)
     record["files"]={f:sha(dest/f) for f in record["files"]}
     save(dest/"result.json",record)
     print(unit.name,"original / first / second",old,best,now,flush=True)
@@ -74,9 +88,11 @@ if __name__=="__main__":
     parser.add_argument("previous")
     parser.add_argument("output")
     parser.add_argument("names",nargs="+")
+    parser.add_argument("--detail",action="store_true")
+    parser.add_argument("--integer",action="store_true")
     args=parser.parse_args()
     light()
     rows={r[0]:r for r in entries(args.baseline)[1]}
     units=discover(ASSETS)
     for name in args.names:
-        restain(rows[name],units[name],output_folder(args.previous,name),output_folder(args.output,name))
+        restain(rows[name],units[name],output_folder(args.previous,name),output_folder(args.output,name),args.detail,args.integer)

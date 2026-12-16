@@ -101,7 +101,12 @@ def bake(seq,src,dest,parent,cart,mesh,active):
     install(data,file,raw,tex,allow|(raw!=base).any(2))
     if not np.array_equal(pixels(*read_glb(file))[~allow],base[~allow]):
         raise ValueError("Repainted protected texels")
-    linked((src if cart else parent)/"walk.glb",file)
+    if (src/"correction.npz").is_file():
+        linked((src if cart else parent)/"walk.glb",file)
+    else:
+        from refine_silhouette_basis import verify_extension
+        verify_extension(src/"walk.glb",data)
+        linked(data,file)
     return dict(observed=count,pixels=int(np.any(tex!=base,axis=2).sum()),limit=22),base,tex,allow
 
 
@@ -118,7 +123,7 @@ def run_blender(file,*args):
 
 
 def dense_import(dest,seq,unit):
-    if any((dest/f).is_file() for f in ("axle.json","basket.json","feature.json")):
+    if dest.name=="trireme" or any((dest/f).is_file() for f in ("axle.json","basket.json","feature.json")):
         run_blender("night_check.py",dest,seq.period,unit.ms,16)
         return
     import tempfile
@@ -200,13 +205,20 @@ def export(row,unit,solution,dest):
     if (check["source"]!=row[-1] or check["correction"]!=sha(solution/"correction.npz")
             or check["original"]!=sha(src/"walk.glb") or check["samples"]!=seq.period*128):
         raise ValueError("Incompatible input")
-    with np.load(src/"correction.npz") as original,np.load(solution/"correction.npz") as current:
+    existing=(src/"correction.npz").is_file()
+    if existing:
+        with np.load(src/"correction.npz") as pack:original=dict(pack)
+    else:
+        from refine_silhouette_basis import initialize,STATIC
+        original,allowed=initialize(src,mesh,scale)
+    with np.load(solution/"correction.npz") as current:
         q,proposed=current["shape"],current["points"]
         initial=original["shape"]
         roles=None
         if cart:
             with np.load(src/"standing.npz") as stored:roles=stored["roles"]
-        allowed=editable(mesh.vertices,original["points"],initial,roles)
+        if existing:allowed=editable(mesh.vertices,original["points"],initial,roles)
+        elif name in STATIC and np.any(q!=q[:1]):raise ValueError("Shape must remain static")
         if (not all(np.array_equal(original[k],current[k]) for k in ("base","scale","weights"))
                 or not np.array_equal(q[:,~allowed],initial[:,~allowed])
                 or np.max(abs(proposed[:,~allowed]-original["points"][:,~allowed]),initial=0.)>.001):
@@ -215,7 +227,11 @@ def export(row,unit,solution,dest):
     for f in ("axle.json","basket.json","feature.json"):
         if (src/f).is_file():shutil.copyfile(src/f,dest/f)
     shutil.copyfile(solution/"correction.npz",dest/"correction.npz")
-    update_shapes((src if cart else parent)/"walk.glb",dest/"surface.glb",mesh,scale,initial,q)
+    if existing:
+        update_shapes((src if cart else parent)/"walk.glb",dest/"surface.glb",mesh,scale,initial,q)
+    else:
+        from refine_correct_glb import write_shapes
+        write_shapes(src/"walk.glb",dest/"surface.glb",scale,mesh,q,original["weights"])
     replay=replay_error(dest/"surface.glb",mesh,scale,proposed)
     if replay>.008:raise ValueError("GLB playback failed")
     log("verified surface",replay)
