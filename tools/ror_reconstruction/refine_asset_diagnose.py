@@ -36,7 +36,22 @@ def load_export(row,unit):
     base=output_folder(version,name)
     if unit.name!=name:raise ValueError("Wrong unit")
     painted=(base/"colour.json").is_file()
-    if painted:
+    corrected=(base/"result.json").is_file() and (base/"surface.glb").is_file()
+    if corrected:
+        detail=json.loads((base/"result.json").read_bytes())
+        src=output_folder(detail["rig"],name)
+        cart="chariot" in name
+        glb=base/("assembly.glb" if cart else "walk.glb")
+        if (detail["name"]!=name or detail["files"][glb.name]!=row[-1] or
+                any(sha(base/f)!=v for f,v in detail["files"].items())):
+            raise ValueError("Stale fitted GLB")
+        if cart:
+            check=json.loads((base/"parts.json").read_bytes())
+            if (check["source"]!=sha(base/"walk.glb") or check["output"]!=row[-1]):
+                raise ValueError("Different assembly")
+        seq=PixelCentre(unit)
+        track=playback(base/"walk.glb")
+    elif painted:
         from refine_cart_palette_review import load_item
         seq,track,atlas,values,info,_=load_item(base,unit)
         src=output_folder(info["rig"],name)
@@ -52,7 +67,7 @@ def load_export(row,unit):
     if (rec["registration"]!=json.loads(json.dumps(seq.manifest())) or rec["angle"]!=30
             or len(track[0])!=seq.period or int(row[3])!=32*seq.period):
         raise ValueError("Different phase or camera mapping")
-    scores=np.asarray(json.loads((src/"scores.json").read_bytes())["values"],float)[:,:,1].copy()
+    scores=np.asarray(json.loads(((base if corrected else src)/"scores.json").read_bytes())["values"],float)[:,:,1].copy()
     if painted:scores[:,:,2]=values[:,:,1]
     if scores.shape!=(32,seq.period,3) or not np.isfinite(scores).all():
         raise ValueError("Incomplete scores")
