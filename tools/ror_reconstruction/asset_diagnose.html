@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="ru"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Проверка 3D-моделей по спрайтам</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0a111c;color:#e8eff9;font:16px/1.45 "Segoe UI",sans-serif;font-variant-numeric:tabular-nums}
+main{width:min(1620px,96%);margin:0 auto 60px}a{color:#77e4c9;text-underline-offset:4px}header,.row,nav,footer{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header,.spread{justify-content:space-between}header{padding:18px 0;border-bottom:1px solid #2a3d50;margin-bottom:16px}
+h1,h2,p{margin:0}h1{font-size:clamp(23px,2.1vw,30px);letter-spacing:-.4px}h2{font-size:20px;margin-top:18px}
+select,input,button{accent-color:#72dfc4;cursor:pointer;font:inherit}
+button,select{background:#152538;color:#e7f2fe;border:1px solid #355069;border-radius:8px;padding:7px 12px}
+button:hover,select:hover{border-color:#90b0cc;background:#1f3349}button[aria-pressed=true]{color:#a7fce2;background:#18443f;border-color:#76dfbe}
+button:focus-visible,select:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid #ffbd5b;outline-offset:3px}
+#unit{max-width:100%;font-size:18px;font-weight:600}small,.hint,details,footer{color:#a2b9cf}#mean,#frame{font-weight:600;color:#89edce}#mean{margin:0 6px}
+#panels{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:12px 0 7px}
+figure{margin:0;background:#0e1824;border:1px solid #263a4d;border-radius:10px;overflow:hidden}
+figcaption{padding:8px 0;text-align:center;background:#142234;font-weight:600;font-size:17px}
+canvas{display:block;width:100%;height:auto;touch-action:pan-y;cursor:zoom-in}
+#badges{justify-content:center;gap:20px;margin:12px auto;font-size:15px}
+.badge{white-space:nowrap}i{display:inline-block;width:11px;height:11px;border-radius:3px;margin:0 7px 0 0}
+#frame{min-width:190px;text-align:right}#phase{flex:1;min-width:120px}#play{min-width:106px;background:#a4f3d9;color:#0b211e;font-weight:600}
+#angles{display:grid;grid-template-columns:repeat(16,minmax(0,1fr));gap:5px;margin:9px 0}
+#angles button{display:grid;gap:2px;padding:6px 0;font-weight:600;line-height:1.26}
+#angles small{font-weight:400;font-size:13px}#angles button.low{border-bottom:3px solid #ffb646}
+#alerts{min-height:20px;color:#ffbd5b;margin:4px 0}details{border-top:1px solid #2a3d50;padding-top:12px;margin:14px 0}summary{cursor:pointer;color:#dae9f7}details p{max-width:1120px;margin:9px 0}
+#score{font-weight:600;color:#dfeafa}
+footer{justify-content:space-between;font-size:14px}#code{overflow-wrap:anywhere}
+@media(max-width:1180px){#angles{grid-template-columns:repeat(8,1fr)}}
+@media(max-width:780px){#panels{grid-template-columns:1fr}figure{max-width:500px;width:100%;margin:auto}#angles{grid-template-columns:repeat(4,1fr)}canvas{max-height:34vh;object-fit:contain}button,select,#unit{font-size:14px}#badges{gap:6px 15px}}
+</style></head>
+<body><main>
+<header><div><h1>Проверка 3D-моделей по спрайтам</h1><p class="hint" id="summary"></p></div>
+<nav><a id="download" download>Модель GLB</a><a href="%%CSV%%" download>Все кадры CSV</a><a id="source">Проверка JSON</a></nav></header>
+<div class="row spread">
+<div class="row"><select id="unit" aria-label="Юнит"></select><span id="mean"></span></div>
+<nav><button id="worst">Худший силуэт</button><button id="colour">Наибольшая ошибка цвета</button><button id="conflict">Расхождения исходных видов</button></nav>
+</div>
+<section id="panels">
+<figure><figcaption>Оригинал</figcaption><canvas width="720" height="492" id="sprite"></canvas></figure>
+<figure><figcaption>3D-модель</figcaption><canvas width="720" height="492" id="mesh"></canvas></figure>
+<figure><figcaption>Разница силуэтов</figcaption><canvas width="720" height="492" id="diff"></canvas></figure>
+</section>
+<div id="badges" class="row">
+<span class="badge"><i style="background:#48627b"></i>Общие <b id="shared"></b></span>
+<span class="badge"><i style="background:#ffb646"></i>Недостаёт <b id="lost"></b></span>
+<span class="badge"><i style="background:#ff679c"></i>Спорные <b id="doubt"></b></span>
+<span class="badge"><i style="background:#41dcda"></i>Лишние <b id="extra"></b></span>
+<span id="score"></span>
+</div>
+<div class="row">
+<button id="play">Пуск</button>
+<select id="fps" aria-label="Фаз в секунду"><option value="15">15 фаз/с</option><option value="7.5">7,5 фаз/с</option><option value="3">3 фазы/с</option></select>
+<button id="prev" aria-label="Предыдущая фаза">−1</button>
+<input id="phase" type="range" min="1" value="1" aria-label="Фаза движения">
+<button id="next" aria-label="Следующая фаза">+1</button><span id="frame"></span>
+<button id="zoom">Увеличить</button>
+</div>
+<p id="alerts" aria-live="polite"></p>
+<div class="row spread"><b>Ракурс и среднее совпадение силуэта за цикл</b>
+<span class="hint">← → фаза · ↑ ↓ ракурс · Пробел для паузы</span></div>
+<nav id="angles" aria-label="Ракурс"></nav>
+<footer><span id="code"></span><span>Нажмите на изображение, чтобы увеличить участок во всех трёх окнах.</span></footer>
+<details><summary>Как читать измерения</summary>
+<p>Совпадение силуэта равно площади пересечения двух масок, делённой на площадь их объединения. В расчёт входят все кадры. Ошибка RGB — среднее абсолютное отклонение цвета по общей непрозрачной области в шкале 0–255. Меньшее число означает более точный цвет. Для проверки используем базовый цвет без добавочного освещения.</p>
+<p>Жёлтые и розовые точки видны в спрайте, но отсутствуют у модели. Для розовых при поиске глубины минимум три из 31 других исходных проекций всё время показывают фон. Проверка даёт запас в два пикселя по каждой оси, шаг по глубине равен одному пикселю. Такие участки могут указывать на различия поз, калибровки камер или разметки кадра. Они остаются в ошибке. Розовый счётчик показывает их отдельно от жёлтого. В CSV они включены в общее число недостающих пикселей.</p>
+<p>Голубым выделено всё, что выходит за силуэт спрайта. Оранжевая черта под номером ракурса отмечает направление с худшим кадром юнита. Камера и масштаб в каждом направлении постоянны на протяжении цикла. Скорость просмотра выбирается для удобства сравнения.</p>
+</details></main>
+<script>
+'use strict';
+const data=%%ITEMS%%;
+const el=id=>document.getElementById(id), pad=n=>String(n).padStart(2,'0'), fmt=x=>x.toFixed(2).replace('.',','), pct=f=>fmt(100*f)+'%';
+const axes=[], canvases=['sprite','mesh','diff'].map(el), rate=row=>row[0]/(row[0]+row[1]+row[2]);
+const noun=n=>n%100>=11&&n%100<=14?'моделей':n%10===1?'модель':(n%10>=2&&n%10<=4?'модели':'моделей');
+const int=n=>n.toLocaleString('ru-RU'), total=data.reduce((a,r)=>a+r.count,0), avg=data.reduce((a,r)=>a+r.mean,0)/data.length;
+el('summary').textContent=data.length+' '+noun(data.length)+'  ·  '+int(total)+' кадров  ·  Среднее по моделям '+pct(avg)+'  ·  Силуэт от 99% у '+data.filter(a=>a.mean>=.99).length+' из '+data.length;
+let unit,idx=0,d=0,p=0,playing=false,zoom=1,center=[.5,.5],atlas=null,view='',origin=0,update=0;
+function freeze(){
+  playing=false;el('play').textContent='Пуск';update++;remember();
+}
+function remember(){
+  if(!unit)return;
+  const key='#'+unit.name+'/'+d+'/'+(p+1);
+  if(location.hash!==key){try{history.replaceState(null,'',key)}catch(e){}}
+}
+function draw(){
+  if(!atlas)return;
+  const [w,h,c]=unit.size[d];
+  for(let i=0;i<3;i++){
+    const canvas=canvases[i],ctx=canvas.getContext('2d');
+    ctx.fillStyle='#0e1824';ctx.fillRect(0,0,canvas.width,canvas.height);
+    ctx.imageSmoothingEnabled=false;
+    const k=zoom*Math.min(canvas.width/w,canvas.height/h), W=canvas.width,H=canvas.height;
+    const left=Math.round(Math.min(Math.max(W*.5-center[0]*w*k,W-w*k),0));
+    const top=Math.round(Math.min(Math.max(H*.5-center[1]*h*k,H-h*k),0));
+    const x=w*k<W?(W-w*k)/2:left, y=h*k<H?(H-h*k)/2:top;
+    ctx.drawImage(atlas,((p%c)*3+i)*w,Math.floor(p/c)*h,w,h,Math.round(x),Math.round(y),Math.round(w*k),Math.round(h*k));
+    canvas.area=[x,y,w*k,h*k];canvas.style.cursor=zoom===1?'zoom-in':'zoom-out';
+  }
+  el('zoom').textContent=zoom===1?'Увеличить':'Целиком';
+}
+function render(){
+  const row=unit.values[d*unit.period+p];
+  el('frame').textContent='D'+pad(d)+'  ·  Фаза '+pad(p+1)+' / '+unit.period;
+  el('phase').value=p+1;
+  el('shared').textContent=int(row[0]);el('lost').textContent=int(row[1]-row[3]);
+  el('extra').textContent=int(row[2]);el('doubt').textContent=int(row[3]);
+  el('score').textContent='Силуэт '+pct(rate(row))+'  ·  Ошибка RGB '+fmt(row[5]/1e5);
+  draw();
+}
+function seek(angle,phase){
+  freeze();d=(angle+32)%32;p=(phase+unit.period)%unit.period;
+  axes.forEach((b,j)=>b.setAttribute('aria-pressed',j===d));
+  const file=unit.name+'/D'+pad(d)+'.webp';
+  if(view!==file){
+    view=file;atlas=null;el('alerts').textContent='Загружаю ракурс…';
+    for(const canvas of canvases)canvas.getContext('2d').clearRect(0,0,canvas.width,canvas.height);
+    const img=new Image();
+    img.onload=()=>{
+      if(view!==file)return;
+      const [w,h,c]=unit.size[d];
+      if(img.naturalWidth!==3*w*c||img.naturalHeight!==h*Math.ceil(unit.period/c)){el('alerts').textContent='Не совпадает размер листа ракурса.';return}
+      atlas=img;el('alerts').textContent='';draw()
+    };
+    img.onerror=()=>{if(view===file){view='';el('alerts').textContent='Не найден файл '+file}};
+    img.src=file;
+  }
+  remember();render()
+}
+function choose(n,angle=null,phase=null){
+  freeze();idx=n;unit=data[n];el('unit').value=n;zoom=1;center=[.5,.5];
+  el('download').href='../'+unit.model;el('source').href=unit.name+'/audit.json';
+  el('code').textContent=unit.name+'  ·  '+unit.model.split('/')[0];
+  el('mean').textContent='Силуэт '+pct(unit.mean)+'  ·  Минимум '+pct(unit.minimum)+'  ·  Ошибка RGB '+fmt(unit.rgb);
+  el('phase').max=unit.period;
+  axes.forEach((b,j)=>{
+    let mean=0;for(let t=0;t<unit.period;t++)mean+=rate(unit.values[j*unit.period+t])/unit.period;
+    b.innerHTML='D'+pad(j)+'<small>'+pct(mean)+'</small>';
+    b.className=j===unit.worst[0]?'low':'';
+  });
+  el('conflict').disabled=!unit.totals[3];
+  el('conflict').title=unit.totals[3]?'Найти кадр с наибольшим числом спорных пикселей':'Спорных пикселей не обнаружено';
+  seek(angle??unit.worst[0],phase??unit.worst[1])
+}
+function worst(fn){
+  let j=0;
+  unit.values.forEach((a,i)=>{if(fn(a)>fn(unit.values[j]))j=i});
+  seek(Math.floor(j/unit.period),j%unit.period)
+}
+function play(){
+  if(playing){freeze();return}
+  if(!atlas)return;
+  playing=true;el('play').textContent='Пауза';
+  const id=++update,start=p;
+  origin=performance.now();
+  function tick(time){
+    if(!playing||id!==update)return;
+    const step=Math.floor(Math.max(0,time-origin)*Number(el('fps').value)/1000);
+    const target=(start+step)%unit.period;
+    if(target!==p){p=target;render()}
+    requestAnimationFrame(tick)
+  }
+  requestAnimationFrame(tick)
+}
+data.forEach((a,j)=>{const opt=document.createElement('option');opt.value=j;opt.textContent=a.title+' · '+pct(a.mean);el('unit').append(opt)});
+for(let j=0;j<32;j++){const b=document.createElement('button');b.onclick=()=>seek(j,p);el('angles').append(b);axes.push(b)}
+el('unit').onchange=e=>choose(Number(e.target.value));
+el('worst').onclick=()=>seek(...unit.worst);el('colour').onclick=()=>worst(a=>a[5]);el('conflict').onclick=()=>worst(a=>a[3]);
+el('prev').onclick=()=>seek(d,p-1);el('next').onclick=()=>seek(d,p+1);
+el('phase').oninput=e=>seek(d,Number(e.target.value)-1);
+el('fps').onchange=()=>{if(playing){freeze();play()}};
+el('play').onclick=play;
+function magnify(point){center=point;zoom=zoom===1?2.5:1;draw()}
+el('zoom').onclick=()=>magnify([.5,.5]);
+canvases.forEach(canvas=>canvas.onclick=e=>{
+  if(!atlas)return;
+  const b=canvas.getBoundingClientRect(),[x,y,w,h]=canvas.area;
+  const scale=Math.min(b.width/canvas.width,b.height/canvas.height);
+  magnify([((e.clientX-b.left-b.width/2)/scale+canvas.width/2-x)/w,((e.clientY-b.top-b.height/2)/scale+canvas.height/2-y)/h]);
+});
+window.onkeydown=e=>{
+  if(e.ctrlKey||e.altKey||e.metaKey||['INPUT','SELECT'].includes(e.target.tagName))return;
+  const actions={ArrowLeft:()=>seek(d,p-1),ArrowRight:()=>seek(d,p+1),ArrowUp:()=>seek(d-1,p),ArrowDown:()=>seek(d+1,p),' ':play};
+  if(e.key===' '&&['BUTTON','SUMMARY'].includes(e.target.tagName))return;
+  if(actions[e.key]){e.preventDefault();actions[e.key]()}
+};
+function openLocation(){
+  const [name,v,t]=location.hash.slice(1).split('/'),i=data.findIndex(r=>r.name===name);
+  if(i>=0&&Number.isInteger(+v)&&+v>=0&&+v<32&&Number.isInteger(+t)&&+t>=1&&+t<=data[i].period)choose(i,+v,+t-1);
+  else choose(Math.max(0,i))
+}
+window.onhashchange=openLocation;openLocation();
+</script></body></html>
