@@ -72,13 +72,30 @@ def bake(seq,angle,folder,mesh,sk,split,tri,uv,image,shape,points):
     final=folder/"walk.glb"
     coords,atlas=texture_space(uv,image)
     encode(src,staged,mesh,sk,split,tri,coords,shape)
-    rays,_=projected_samples(seq,angle,(points[:,split]*SCALE).astype(np.float32),tri,coords,
-                             atlas,seq.period,seq.period*32*seq.orbit.canvas_size**2)
-    colours=refine(atlas,rays,passes=32,anchor=.045,diffusion=.08,robust_floor=3.0)
+    count=seq.period*32*seq.orbit.canvas_size**2
+    if seq.unit.name=="priest":
+        from night_worker import save
+        from refine_contours import gpu
+        from refine_robe_linen import weave,measure,quality
+        # The source texture is rectangular. Evaluate the exact GLB positions
+        # with the padded square and matching UVs, including wraparound motion.
+        replace_atlas(staged,staged,atlas)
+        xyz,faces,tex,_,_=playback(staged)
+        rays,_,links=projected_samples(seq,angle,xyz,faces,tex,atlas,seq.period,count,temporal=True)
+        colours,seams=weave(atlas,rays,split,tri,coords)
+        info=measure(gpu(colours),rays,links)
+        quality(info,seams)
+        save(folder/"linen.json",dict(after=info,seams=seams))
+        method="linen"
+    else:
+        rays,_=projected_samples(seq,angle,(points[:,split]*SCALE).astype(np.float32),tri,coords,
+                                 atlas,seq.period,count)
+        colours=refine(atlas,rays,passes=32,anchor=.045,diffusion=.08,robust_floor=3.0)
+        method="refine"
     replace_atlas(staged,final,colours)
     data=playback(final)
     if not np.array_equal(data[1],tri) or not np.array_equal(data[2],coords):
         raise ValueError("Changed face or atlas indices")
     gap=float(np.linalg.norm(data[0]/SCALE-points[:,split],axis=2).max())
     if not gap<.0005:raise ValueError(f"Different skin pose {gap}")
-    return data,dict(rays=len(rays),size=len(atlas),replay_px=gap)
+    return data,dict(method=method,rays=len(rays),size=len(atlas),replay_px=gap)
