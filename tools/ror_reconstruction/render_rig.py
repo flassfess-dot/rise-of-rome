@@ -27,9 +27,20 @@ def open_rig(binary, fps, base=1, *, corrective=False):
     if "Walk" not in bpy.data.actions:
         raise ValueError("Unexpected armature or missing animation")
     material, = mesh.data.materials
-    texture, = [n for n in material.node_tree.nodes if n.type=="TEX_IMAGE"]
-    if not texture.image.packed_file:
-        raise ValueError("The GLB does not contain its colour atlas")
+    images=[n for n in material.node_tree.nodes if n.type=="TEX_IMAGE"]
+    if len(images)==1:
+        texture,=images
+    elif len(images)==2:
+        shader,=[n for n in material.node_tree.nodes if n.type=="BSDF_PRINCIPLED"]
+        link,=shader.inputs["Base Color"].links
+        texture=link.from_node
+        if (texture not in images or len(mesh.data.uv_layers)!=2 or
+                not all(shader.inputs[k].is_linked for k in ("Metallic","Roughness"))):
+            raise ValueError("Expected distinct colour and metallic-roughness maps")
+    else:
+        raise ValueError("Unexpected texture layout")
+    if any(not t.image or not t.image.packed_file for t in images):
+        raise ValueError("The GLB does not contain all of its textures")
     material.node_tree.nodes.active=texture
     # glTF stores joint transforms; preserve the measured lengths for editing and overlays.
     with binary.open("rb") as stream:

@@ -242,13 +242,24 @@ def gallery(out):
     if (directory/"detail.json").is_file():
         close=json.loads((directory/"detail.json").read_bytes())
         proof=json.loads((directory/"chariot_archer"/"verified.json").read_bytes())
-        if (close["sources"]!=[proof["structure"]["trace"]["source"],proof["motion"]["glb"]]
+        shell=close.get("focus","trace")=="coach"
+        origin=proof["structure"]["finish" if shell else "trace"]
+        if (close["sources"]!=[origin["source"],proof["motion"]["glb"]]
                 or close["period"]!=45 or close["frames"]!=720 or set(close["views"])!=set(proof["views"])
                 or not {"detail.mp4","comparison.json"}<=set(close["files"])):
             raise ValueError("Check close-up sources")
         for file,digest in close["files"].items():
             if sha(directory/file)!=digest:raise ValueError(f"{file} changed")
-        overview+='<a href="detail.mp4">Тетива в движении</a>'
+        label="Рама, кузов и колёса" if shell else "Тетива в движении"
+        overview+=f'<a href="detail.mp4">{label}</a>'
+    if (directory/"wheels.json").is_file():
+        wheels=json.loads((directory/"wheels.json").read_bytes())
+        proof=json.loads((directory/"chariot_archer"/"verified.json").read_bytes())
+        if (wheels["source"]!=proof["motion"]["glb"] or wheels["image"]!=sha(directory/"wheels.png")
+                or wheels["frames"]!=6 or len(wheels["shots"])!=len(wheels["changed_pixels"])
+                or len(wheels["shots"])!=3 or min(wheels["changed_pixels"])<100):
+            raise ValueError("Check lighting demonstration")
+        overview+='<a href="wheels.png">Колёса в Blender</a>'
     text=HTML.replace("%%OVERVIEW%%",overview).replace("%%UNITS%%",json.dumps(records,ensure_ascii=False)).replace("%%MODES%%",json.dumps(MODES,ensure_ascii=False))
     (directory/"index.html").write_text(text,encoding="utf-8")
     print(directory/"index.html",flush=True)

@@ -157,11 +157,16 @@ def publish(src,dest):
     for i in range(len(original["accessors"])):
         if i not in table[0][2] and not np.array_equal(accessor(original,data,i),accessor(tree,raw,i)):
             raise ValueError("Different animation")
-    def image(tree,buf):
-        view=tree["bufferViews"][tree["images"][0]["bufferView"]]
-        start=view.get("byteOffset",0)
-        return buf[start:start+view["byteLength"]]
-    if image(tree,raw)!=image(original,data):raise ValueError("Atlas changed")
+    def images(tree,buf):
+        result=[]
+        for img in tree["images"]:
+            view=tree["bufferViews"][img["bufferView"]]
+            start=view.get("byteOffset",0)
+            result.append(buf[start:start+view["byteLength"]])
+        return result
+    if (images(tree,raw)!=images(original,data)
+            or any(tree.get(k)!=original.get(k) for k in ["materials","textures","samplers"])):
+        raise ValueError("Changed material or atlas")
     save(dest/"parts.json",dict(source=sha(path),output=sha(target),parts=rows,scale=scale))
     np.savez(dest/"groups.npz",group=roles,weld=weld)
     print(rows,flush=True)

@@ -77,6 +77,74 @@ def check_trace(src,previous,meta,assembly,rig,raw,pack):
         return fitted
 
 
+def check_finish(src,previous,meta,assembly,rig,raw,pack):
+    """Rebuild the four new timbers and verify every earlier piece and moment of the animation."""
+    import trimesh
+    from refine_panels import build
+    from refine_coach_paint import field_map
+    from rig_gltf import read_mesh,accessor
+    stat=meta["finish"]
+    assert stat["version"]==previous.parent.name and stat["source"]==sha(previous/"walk.glb")
+    old=Skin.load(previous/"skin.npz")
+    traced=output_folder(meta["trace"]["version"],src.name)
+    with np.load(previous/"standing.npz") as parts,np.load(previous/"correction.npz") as ref:
+        fitted=check_trace(previous,traced,meta,assembly,old,ref,parts)
+        base=ref["base"]
+        faces=np.load(previous/"surface.npz")["f"]
+        model=trimesh.Trimesh(base,faces,process=False)
+        body,skin,shape,actual,tags=build(model,old,ref["shape"],ref["points"],parts["roles"])
+        assert np.array_equal(body.vertices,raw["base"]) and np.array_equal(body.faces,np.load(src/"surface.npz")["f"])
+        assert body.body_count==model.body_count+stat["beams"] and stat["beams"]==4
+        assert np.array_equal(pack["roles"],tags) and np.array_equal(pack["index"],parts["index"])
+        for key in ["used","floor","sole","inside"]:
+            assert np.array_equal(parts[key],pack[key][:len(base)])
+        assert np.array_equal(shape,raw["shape"]) and np.array_equal(ref["weights"],raw["weights"])
+        assert np.array_equal(actual,raw["points"])
+        assert all(np.array_equal(getattr(rig,key),v) for key,v in vars(skin).items())
+        changed=np.flatnonzero(np.any(body.vertices[:len(base)]!=base,axis=1))
+        assert set(tags[changed])=={"Body","Rail","Trim"} and len(changed)==stat["changed"]
+        assert stat["added_faces"]==len(body.faces)-len(faces)>0 and stat["vertices"]==len(tags)-len(base)>0
+        assert np.all(tags[len(base):]=="Frame")
+        keep=np.setdiff1d(np.arange(len(base)),changed)
+        assert np.array_equal(raw["points"][:,keep],ref["points"][:,keep])
+        t=meta["tile"]["finish"]
+        assert t["views"]==32 and t["phases"]==45 and t["rays"]>0 and t["texels"]>0
+        path=src/"walk.glb"
+        before=read_mesh(previous/"walk.glb")[-1]
+        tex,mask,use,*rest=field_map(path,body,tags,skin,float(ref["scale"]))
+        assert len(tex)-len(before)==t["side"]==256
+        protect=(mask&~use)[:len(before),:len(before)]
+        assert protect.any() and np.array_equal(tex[:len(before),:len(before)][protect],before[protect])
+        assert np.array_equal(before[-128:,-128:],tex[len(before)-128:len(before),len(before)-128:len(before)])
+        tree,data=read_glb(path)
+        key=tree["meshes"][0]["primitives"][0]["attributes"]["TEXCOORD_1"]
+        secondary=accessor(tree,data,key)
+        assert t["second_uv"]==int((secondary[:,1]<.5).sum())>0
+        assert np.max(np.abs(secondary-rest[-1]))<1.e-6
+        return fitted
+
+
+def check_pbr(scene,data):
+    from io import BytesIO
+    from PIL import Image
+    from refine_material import material_map
+    from rig_gltf import accessor
+    mat,=scene["materials"]
+    settings=mat["pbrMetallicRoughness"]
+    slot=settings["metallicRoughnessTexture"]
+    assert slot["texCoord"]==1 and settings["metallicFactor"]==1.
+    assert abs(settings["roughnessFactor"]*230/255.-.9)<1.e-6
+    image=scene["images"][scene["textures"][slot["index"]]["source"]]
+    buf=scene["bufferViews"][image["bufferView"]]
+    start=buf.get("byteOffset",0)
+    with Image.open(BytesIO(data[start:start+buf["byteLength"]])) as tex:
+        assert np.array_equal(np.asarray(tex),material_map(estimated=True,rim_finish=True))
+    for obj in scene["meshes"]:
+        p,=obj["primitives"]
+        uv=accessor(scene,data,p["attributes"]["TEXCOORD_1"])
+        assert np.all(uv[:,1]==(.25 if obj["name"] in ("Wheel.L rim","Wheel.R rim") else .75))
+
+
 def check(name,version,output,compare=None):
     if not __debug__:raise RuntimeError("Run with checks enabled")
     root=ROOT/"experiments"
@@ -111,9 +179,11 @@ def check(name,version,output,compare=None):
     assert assembly["minimum"]>40 and assembly["max_error"]<.008
     assert 1.94<assembly["low"]<=assembly["high"]<2.02
     assert assembly["floor"]==meta["floor"] and assembly["sole"]==40 and assembly["joints"]==geo["bones"]
-    scene,_=read_glb(dest/"assembly.glb")
+    scene,raw_scene=read_glb(dest/"assembly.glb")
     parts=proof["parts"]
-    assert len(scene["meshes"])==len(parts) and len(scene["animations"])==len(scene["images"])==len(scene["skins"])==1
+    assert len(scene["meshes"])==len(parts) and len(scene["animations"])==len(scene["skins"])==1
+    assert len(scene["images"])==1+int("finish" in meta)
+    if "finish" in meta:check_pbr(scene,raw_scene)
     assert set(assembly["nodes"])==set(t["name"] for t in scene["meshes"])==set(t["name"] for t in parts)
     assert {"Wooden floor","Wooden frame","Driver","Painted box","Wheel.R rim","Wheel.L rim"}<=set(assembly["nodes"])
     assert sum(1 for c in scene["animations"][0]["channels"] if c["target"]["path"]=="weights")==len(parts)
@@ -137,7 +207,9 @@ def check(name,version,output,compare=None):
             assert all(fit[key]==stats[key] for key in ("source","hash","evidence","before","after"))
             original=output_folder(stats.get("reference_version","coach_v627"),name)
             assert verified(original) and stats["hash"]==sha(fit_dir/"fit.npz") and stats["source"]==sha(original/"walk.glb")
-            if "trace" in meta:
+            if "finish" in meta:
+                calibrated=check_finish(src,previous,meta,assembly,rig,raw,pack)
+            elif "trace" in meta:
                 calibrated=check_trace(src,previous,meta,assembly,rig,raw,pack)
             elif "hitch" in meta:
                 calibrated=check_hitch(previous,meta,assembly,rig,raw,tags)
@@ -148,7 +220,7 @@ def check(name,version,output,compare=None):
             assert 0<fit["offset_px"]<18 and meta["tile"]["measured_texels"]>0
             with np.load(fit_dir/"fit.npz") as fitted,np.load(original/"correction.npz") as ref:
                 selected=fitted["vertex"]
-                assert np.array_equal(selected,np.flatnonzero(np.isin(tags,FIXTURES+("Hitch",))))
+                assert np.array_equal(selected,np.flatnonzero(np.isin(tags[:len(calibrated)],FIXTURES+("Hitch",))))
                 assert len(selected)==fit["vertices"] and np.array_equal(np.where(tags=="Hitch","Frame",tags)[selected],fitted["labels"])
                 assert np.array_equal(fitted["reference"],ref["base"][selected])
                 assert np.array_equal(fitted["reference"]+fitted["delta"],calibrated[selected])

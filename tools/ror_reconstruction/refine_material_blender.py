@@ -66,6 +66,30 @@ def prepare(path,extra,half,low=False):
     return s,mesh,cam,lights
 
 
+def lighting(folder):
+    """Two controlled lighting directions at the same pose of the textured model."""
+    config=json.loads((folder/"lighting.json").read_bytes())
+    scene,mesh,cam,lights=prepare(Path(config["source"]),True,None)
+    key,fill=(item[0] for item in lights)
+    key.data.energy=3.7
+    key.data.angle=.31
+    fill.data.energy=1.1
+    scene.cycles.samples=12
+    scene.render.resolution_x=scene.render.resolution_y=368
+    for row in config["shots"]:
+        q=Matrix(row["axes"]).to_quaternion()
+        cam.matrix_world=Matrix.Translation(Vector(row["position"]))@q.to_matrix().to_4x4()
+        cam.data.ortho_scale=config["span"]
+        set_time(scene,config["ms"]*row["p"])
+        for j,s in enumerate((-1.,1.)):
+            for lamp,direction in [(key,(s*.59,.60,.84)),(fill,(.1,-.28,.97))]:
+                lamp.rotation_mode="QUATERNION"
+                lamp.rotation_quaternion=(q@Vector(direction)).to_track_quat("Z","Y")
+            scene.render.filepath=str(folder/f'light{j}_{row["d"]}_{row["p"]}.png')
+            bpy.ops.render.render(write_still=True)
+    print("MATERIAL_CHECK",len(config["shots"])*2)
+
+
 def run(folder,tag=""):
     suffix=tag+"_" if tag else ""
     config=json.loads((folder/(suffix+"cameras.json")).read_bytes())
@@ -96,4 +120,5 @@ def run(folder,tag=""):
 
 if __name__=="__main__":
     name,*flags=sys.argv[sys.argv.index("--")+1:]
-    run(Path(name),*flags)
+    if flags==["--lighting"]:lighting(Path(name))
+    else:run(Path(name),*flags)

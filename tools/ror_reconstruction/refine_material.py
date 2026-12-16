@@ -131,6 +131,29 @@ def calibrated(original,tree,binary,uv,swatches,grain=False):
     binary.extend(bytes((-len(binary))%4))
 
 
+def wheel_material(tree,binary,uv,estimate,rim_finish):
+    part,=tree["meshes"][0]["primitives"]
+    mat,=tree["materials"]
+    pbr=mat["pbrMetallicRoughness"]
+    if len(tree["images"])!=1 or "TEXCOORD_1" in part["attributes"]:raise ValueError("Unexpected atlas")
+    slot=append_array(tree,binary,uv,"VEC2")
+    tree["bufferViews"][-1]["target"]=34962
+    part["attributes"]["TEXCOORD_1"]=slot
+    buf=BytesIO()
+    Image.fromarray(material_map(estimated=bool(estimate),rim_finish=rim_finish)).save(buf,format="PNG")
+    blob=buf.getvalue()
+    tree["bufferViews"].append(dict(buffer=0,byteOffset=len(binary),byteLength=len(blob)))
+    binary.extend(blob)
+    binary.extend(bytes((-len(blob))%4))
+    tree["images"].append(dict(bufferView=len(tree["bufferViews"])-1,mimeType="image/png",name="Wheel MR"))
+    samplers=tree.setdefault("samplers",[])
+    samplers.append(dict(magFilter=9729,minFilter=9729,wrapS=33071,wrapT=33071))
+    tree["textures"].append(dict(source=len(tree["images"])-1,sampler=len(samplers)-1))
+    # Preserve the body's precise 0.9 factor with an 8-bit green channel.
+    pbr.update(roughnessFactor=.9*255/230,metallicFactor=1.,
+               metallicRoughnessTexture=dict(index=len(tree["textures"])-1,texCoord=1))
+
+
 def apply(source,version,estimate=None,grain=False,rim_finish=False):
     if rim_finish and not grain:raise ValueError("Expected textured wheels")
     if grain and not estimate:raise ValueError("Reference samples required")
@@ -168,22 +191,7 @@ def apply(source,version,estimate=None,grain=False,rim_finish=False):
         swatches=colours(values,palette(unit.palettes[0]))
         calibrated(original,tree,binary,uv,swatches,grain)
         print("measured bright range",swatches,flush=True)
-    slot=append_array(tree,binary,uv,"VEC2")
-    tree["bufferViews"][-1]["target"]=34962
-    part["attributes"]["TEXCOORD_1"]=slot
-    buf=BytesIO()
-    Image.fromarray(material_map(estimated=bool(estimate),rim_finish=rim_finish)).save(buf,format="PNG")
-    blob=buf.getvalue()
-    tree["bufferViews"].append(dict(buffer=0,byteOffset=len(binary),byteLength=len(blob)))
-    binary.extend(blob)
-    binary.extend(bytes((-len(blob))%4))
-    tree["images"].append(dict(bufferView=len(tree["bufferViews"])-1,mimeType="image/png",name="Wheel MR"))
-    samplers=tree.setdefault("samplers",[])
-    samplers.append(dict(magFilter=9729,minFilter=9729,wrapS=33071,wrapT=33071))
-    tree["textures"].append(dict(source=len(tree["images"])-1,sampler=len(samplers)-1))
-    # Preserve the body's precise 0.9 factor with an 8-bit green channel.
-    pbr.update(roughnessFactor=.9*255/230,metallicFactor=1.,
-               metallicRoughnessTexture=dict(index=len(tree["textures"])-1,texCoord=1))
+    wheel_material(tree,binary,uv,bool(estimate),rim_finish)
     dest.mkdir(parents=True)
     file=dest/"walk.glb"
     save_glb(tree,binary,file)

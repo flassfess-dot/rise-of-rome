@@ -28,7 +28,8 @@ from refine_impact import sweep
 from refine_cabin_color import paint_interior,separate_colours
 
 
-def run(unit,parent,version,coach=False,fit=None,harness=None,trace=None):
+def run(unit,parent,version,coach=False,fit=None,harness=None,trace=None,finish=None):
+    if finish and not trace:raise ValueError("Build the complete standing archer before refining the body")
     if trace and not harness:raise ValueError("Build the checked hitch before adding fine details")
     if harness and not fit:raise ValueError("Fit the frame before installing the harness")
     start=time.monotonic()
@@ -142,6 +143,20 @@ def run(unit,parent,version,coach=False,fit=None,harness=None,trace=None):
         used=np.r_[used,np.arange(n)+max(used[-1]+1,len(mesh.vertices))]
         index=index[keep[:len(index)]]
         tick(("trace",stroke))
+    if finish:
+        from refine_panels import apply
+        before=body
+        torch.cuda.empty_cache()
+        body,rig,adjusted,points,tags,coachwork=apply(
+            output_folder(finish,name),before,rig,adjusted,points,tags,k,scale)
+        n=coachwork["vertices"]
+        inside,sole,floor=(np.pad(a,(0,n)) for a in (inside,sole,floor))
+        used=np.r_[used,np.arange(n)+used[-1]+1]
+        fixed_parts=np.isin(tags,["Deck","Frame","Rail","Body","Upright","Trim"])
+        checked,poses,bounds=guard(body,rig,adjusted,tick,gradual=True)
+        if not np.array_equal(checked,adjusted) or np.max(abs(poses-points))>.001:
+            raise ValueError("Chassis changed the original animation")
+        tick(("shell",coachwork))
     hits=sweep(k,body,rig,adjusted,128)
     tick(("full sweep",len(hits)))
     if len(hits):raise ValueError("Intersections at high sampling rate")
@@ -160,6 +175,7 @@ def run(unit,parent,version,coach=False,fit=None,harness=None,trace=None):
     if fit is not None:info["fit"]=calibration
     if harness:info["hitch"]=junction
     if trace:info["trace"]=stroke
+    if finish:info["finish"]=coachwork
     save(dest/"standing.json",info)
     save(dest/"bounds.json",bounds)
     np.savez(dest/"standing.npz",index=index,used=used,inside=inside,sole=sole,floor=floor,removed_fixed=removed,**(dict(roles=tags) if coach else {}))
@@ -170,7 +186,12 @@ def run(unit,parent,version,coach=False,fit=None,harness=None,trace=None):
     from refine_opening_uv import write
     torch.cuda.empty_cache()
     base=dest/"unpainted.glb"
-    if trace:
+    if finish:
+        from refine_coach_paint import finish_atlas
+        tex,tile,settings,mapping=finish_atlas(output_folder(finish,name),seq,base,before,
+                                                body,rig,adjusted,tags,scale)
+        tick(("registered finish",tile["finish"]))
+    elif trace:
         from refine_trace_mesh import export
         tex,tile,settings=export(output_folder(stroke["version"],name),stroke,base,reference_body,
                                  body,rig,adjusted,keep,scale)
@@ -203,7 +224,11 @@ def run(unit,parent,version,coach=False,fit=None,harness=None,trace=None):
     error=replay_error(base,body,scale,points)
     if not error<=.008:raise ValueError("Incorrect animation after export")
     tick(("replayed",error))
-    replace_atlas(base,dest/"walk.glb",tex)
+    if finish:
+        from refine_coach_paint import save_finish
+        save_finish(base,dest/"walk.glb",tex,mapping)
+    else:
+        replace_atlas(base,dest/"walk.glb",tex)
     item=audit(seq,src,prev,dest,body,rig,plan,adjusted)
     tick(("fixed",item["errors_px"]))
     ref=dict(version=parent,hash=digest)
@@ -225,6 +250,7 @@ if __name__=="__main__":
     parser.add_argument("--fit",help="Apply a checked multi-view fit to the rigid body")
     parser.add_argument("--harness",help="Rebuild the hitch on this verified fitted cart")
     parser.add_argument("--trace",help="Measured narrow detail on the checked figure")
+    parser.add_argument("--finish",help="Checked standing figure with unchanged animation and hitch")
     args=parser.parse_args()
     version,name=args.case.split("/")
     device=os.environ.get("CUDA_VISIBLE_DEVICES")
@@ -232,4 +258,4 @@ if __name__=="__main__":
     if device is None:os.environ.pop("CUDA_VISIBLE_DEVICES",None)
     else:os.environ["CUDA_VISIBLE_DEVICES"]=device
     torch.set_num_threads(1)
-    run(discover(ASSETS)[name],version,args.version,args.coach,args.fit,args.harness,args.trace)
+    run(discover(ASSETS)[name],version,args.version,args.coach,args.fit,args.harness,args.trace,args.finish)
