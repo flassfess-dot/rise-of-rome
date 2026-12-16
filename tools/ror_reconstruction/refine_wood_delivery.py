@@ -1,4 +1,4 @@
-"""Publish the revised wooden chassis only after validating the exact reimports."""
+"""Publish the revised chassis or passengers only after validating the exact reimports."""
 import argparse
 from hashlib import sha256
 from zipfile import ZipFile,ZIP_DEFLATED
@@ -33,13 +33,21 @@ def proof(summary,body,rec,rig):
         raise ValueError("Check clearance or the separate imports")
 
 
-def delivery(root,name):
+def delivery(root,name,person=False):
     def base(label):return output_folder(label,name)
-    model=base("lining_v1285")
-    report=base("audit_v1286")
-    page=base("frames_v1287")
-    movie=base("film_v1286")
-    dense=base("check_v1286")
+    if person:
+        archer=name=="chariot_archer"
+        model=base("hands_v1303" if archer else "hands_v1298")
+        report=base("tally_v1304" if archer else "tally_v1299")
+        page=base("people_v1305")
+        movie=base("film_v1304" if archer else "film_v1301")
+        dense=base("dense_v1304" if archer else "dense_v1299")
+    else:
+        model=base("lining_v1285")
+        report=base("audit_v1286")
+        page=base("frames_v1287")
+        movie=base("film_v1286")
+        dense=base("check_v1286")
     rec=checked(model,"actors.json")
     src=base(rec["rig"])
     rig=checked(src,"result.json")
@@ -47,7 +55,7 @@ def delivery(root,name):
     film=checked(movie,"video.json")
     summary=checked(report,"audit.json")
     body=checked(dense,"dense.json")
-    regions=base("gaps_v1288")
+    regions=base("zones_v1304" if person else "gaps_v1288")
     zones=checked(regions,"regions.json")
     key=sha(model/"actors.json")
     if zones["source"]!=key or zones["phase"]!=summary["summary"]["after"]["phase"]:
@@ -58,12 +66,16 @@ def delivery(root,name):
             or sha(src/"result.json")!=rec["source"] or sha(movie/"video.json")!=review["video"]
             or len(film["decoded"])!=10 or max(film["decoded"])>4.):
         raise ValueError("Check lineage or film")
+    detail="person" if person else "wood"
+    if (bool(rec.get("person"))!=person or any(c["kind"]!=detail for c in film["chapters"])
+            or summary[detail][1]["mean"]>=summary[detail][0]["mean"]):
+        raise ValueError("Check region of interest")
     proof(summary,body,rec,rig)
     files=[k+".glb" for k in (*actors(name),"assembly")]
     for file in files:
         issues=read(model/(file[:-4]+".validation.json"))["issues"]
         if issues["numWarnings"] or issues["numErrors"]:raise ValueError("glTF validation")
-    for file in (files[0],files[2]):
+    for file in (files[0],files[1 if person else 2]):
         if sha(old/file)!=sha(model/file):raise ValueError("Changed "+file)
     scores=np.load(report/"scores.npz")["values"]
     if scores.shape!=(32,45,2,3) or not np.isfinite(scores).all():raise ValueError("Invalid scores")
@@ -90,8 +102,8 @@ def delivery(root,name):
             if sha256(z.read(entry)).hexdigest()!=sha(path):raise ValueError("Corrupt "+entry)
     print(name,archive.stat().st_size,summary["summary"]["after"]["mean"],flush=True)
     return dict(name=name,title=TITLES[name],page=link(page/"index.html"),regions=link(regions/"regions.png"),
-                video=link(movie/"models.mp4"),poster=link(movie/"wood_08.png"),zip=archive.name,
-                scene=link(model/"assembly.glb"),summary=summary["summary"],wood=summary["wood"],
+                video=link(movie/"models.mp4"),poster=link(movie/film["chapters"][0]["poster"]),zip=archive.name,
+                scene=link(model/"assembly.glb"),summary=summary["summary"],**{detail:summary[detail]},
                 sha256=sha(archive),model=key)
 
 
@@ -111,15 +123,17 @@ def description(row):
 </section>"""
 
 
-def release(root):
+def release(root,person=False):
     root.mkdir(exist_ok=False,parents=True)
-    rows=[delivery(root,n) for n in TITLES]
+    rows=[delivery(root,n,person) for n in TITLES]
+    title="Колесницы · Движение фигур" if person else "Колесницы · Рама и кузов"
+    isolated="фигура отдельно" if person else "пустой кузов"
     rider=output_folder("rider_v1260","chariot_archer")
     record=checked(rider,"video.json")
     if len(record["decoded"])!=15:raise ValueError("Check reference video")
     page=f"""<!doctype html>
 <html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Колесницы · Рама и кузов</title>
+<title>{title}</title>
 <style>
 *{{box-sizing:border-box}} body{{margin:0 auto;width:min(94%,1220px);background:#0d1620;color:#f1f5fb;font:17px/1.48 system-ui,sans-serif}}
 header,section{{margin:1.6em 0}}h1,h2,p{{margin:.4em 0}}h1{{line-height:1.1}}p{{color:#bbcadc}}b{{color:#6edeca}}
@@ -129,8 +143,8 @@ a{{color:#c6e7ff}}nav a{{padding:.42em .82em;text-decoration:none;background:#20
 nav a:hover{{background:#2e506e}}.focus{{background:#184540;color:#8efbe0}}
 video{{display:block;border-radius:12px;width:100%;margin:1em 0;aspect-ratio:16/9}}
 </style></head>
-<body><header><h1>Колесницы · Рама и кузов</h1>
-<p>В каждом ролике слева направо идут игровой кадр, прежняя сборка, новая и пустой кузов. Внизу один и тот же участок крупнее. В интерактивном просмотре можно отключить коня, кузов или возницу.</p>
+<body><header><h1>{title}</h1>
+<p>В каждом ролике слева направо идут игровой кадр, прежняя сборка, новая и {isolated}. Внизу один и тот же участок крупнее. В интерактивном просмотре можно отключить коня, кузов или возницу.</p>
 <nav><a href="{link(output_folder('horse_v1234','chariot_archer')/'index.html')}">Круп и задние ноги до и после переноса</a>
 <a href="{link(rider/'models.mp4')}">Как использован конь тяжёлого всадника</a></nav>
 </header>
@@ -143,6 +157,7 @@ video{{display:block;border-radius:12px;width:100%;margin:1em 0;aspect-ratio:16/
 if __name__=="__main__":
     parser=argparse.ArgumentParser()
     parser.add_argument("dest")
+    parser.add_argument("--person",action="store_true")
     args=parser.parse_args()
     throttle(2)
-    release(output_folder(args.dest,"review"))
+    release(output_folder(args.dest,"review"),args.person)

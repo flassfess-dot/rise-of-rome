@@ -29,12 +29,12 @@ EDIT=("Body","Rail","Upright","Trim","Shaft","Hitch","Brace","Frame","Drawbar","
 
 
 class Wood(Pair):
-    def __init__(self,k,src,seq,pack,f,tag,sk):
+    def __init__(self,k,src,seq,pack,f,tag,sk,*,driver=False):
         self.k=k
-        size=368 if src.name=="scythed_chariot" else 324
+        size=274 if driver else 368 if src.name=="scythed_chariot" else 324
         self.s=size
         basis=np.stack([seq.orbit.basis(i,30) for i in range(32)])
-        mask=np.isin(tag,EDIT)
+        mask=tag=="Driver" if driver else np.isin(tag,EDIT)
         self.mask=mask
         x=pack["base"]
         q=pack["points"]
@@ -43,7 +43,7 @@ class Wood(Pair):
         self.rot=affine(sk,1)[:,mask,:,:3].contiguous()
         self.labels=tag[mask]
         self.rear=None
-        if src.name=="chariot_archer":
+        if not driver and src.name=="chariot_archer":
             cam=cameras(seq)[0][24]
             proj=q[:,mask]@cam[:,:3].T+cam[:,3]
             u,w=proj[:,:,:2].transpose(2,0,1)
@@ -58,7 +58,8 @@ class Wood(Pair):
         _,tri=compact(x,f,mask)
         self.faces=gpu(tri,torch.int32)
         self.edges=gpu(edge_faces(tri),torch.int32)
-        center=np.array(seq.orbit.anchor)+(basis@np.array([0.,-13.,104.]))[:,:2]
+        focus=[0.,38.,159.] if driver else [0.,-13.,104.]
+        center=np.array(seq.orbit.anchor)+(basis@np.array(focus))[:,:2]
         lo=np.rint(center).astype(int)-size//2
         offset=np.array(seq.orbit.anchor)-lo
         self.cams=gpu(np.concatenate([basis,np.column_stack([offset,np.zeros(32)])[:,:,None]],axis=2))
@@ -76,13 +77,13 @@ class Wood(Pair):
         self.ref,self.union,self.off,self.over=self.counts(self.orig)
         print(src.name,"extra",round(self.over.mean().item(),1),"lost",round(self.off.mean().item(),1),flush=True)
 
-    def target(self,points,fine,limit,strength):
+    def target(self,points,fine,limit,strength,margin=27.,width=37.):
         # Give more influence to projections that are deteriorating relative
         # to their own initial, fully occluded silhouette.
         pixels,z=self.raster(points)
         diff=((z!=0)^self.truth).sum((2,3),dtype=torch.float32)
         gap=diff-(self.union-self.ref)
-        weight=1.+strength*((gap+27.)/37.).clamp(0,2).square()
+        weight=1.+strength*((gap+margin)/width).clamp(0,2).square()
         g=torch.zeros_like(points)
         self.k.call("contour_priority",len(self.edges),32,len(g),pixels,self.edges,self.cams,z,self.sdf,g,
                       self.n,len(self.edges),self.s,float(limit),float(fine),weight.contiguous())
@@ -90,7 +91,7 @@ class Wood(Pair):
 
     def contacts(self,d):
         p=self.input.clone()
-        p[0,self.whole]+=d
+        if d.ndim==2:p[0,self.whole]+=d
         p[1:,self.whole]=self.pose(d)
         hits=detect(self.k,p,self.mesh)
         if not len(hits):return None

@@ -30,20 +30,41 @@ def crops(seq,centres,view,a,b):
     return tuple(np.r_[lo,hi]),(x,y,x+112,y+138)
 
 
+def portrait(a,b,idx,wide):
+    """Use a single window for the complete cycle, including all prop tips and feet."""
+    xy=np.concatenate((a[:,idx,:2],b[:,idx,:2])).reshape(-1,2)
+    lo=np.floor(xy.min(0)-5).astype(int)
+    hi=np.ceil(xy.max(0)+6).astype(int)
+    w,h=hi-lo
+    width=max(121,w,int(np.ceil(h*448/552)))
+    height=int(np.ceil(width*552/448))
+    x=int((lo[0]+hi[0]-width)//2)
+    y=int((lo[1]+hi[1]-height)//2)
+    y=min(lo[1],max(wide[1]+2,y))
+    close=(x,y,x+width,y+height)
+    # The gold frame must stay inside the image, away from the column titles.
+    wide=tuple(np.r_[np.minimum(wide[:2],np.array(close[:2])-2),np.maximum(wide[2:],np.array(close[2:])+2)])
+    return wide,close
+
+
 def movie(model,dest,wood=False):
     rec=checked(model,"actors.json")
     before,stage=inputs(model)
+    person=rec.get("person",False)
     sk=Skin.load(output_folder(rec["rig"],model.name)/"skin.npz")
     centres=sk.joints[controls(sk)]
     dest.mkdir(exist_ok=False,parents=True)
     file=dest/"models.mp4"
     book=[]
     with subprocess.Popen(encoder(file),stdin=subprocess.PIPE,env=encoder_environment()) as stream:
-        for d in ((8,7,9,0,16,24,25,20,28,2) if wood else ANGLES):
+        for d in ((8,7,9,0,16,24,25,20,28,2) if wood or person else ANGLES):
             a,b=before.projected(d),stage.projected(d)
             wide,close=crops(stage.seq,centres,d,a,b)
-            kind="wood" if wood else "wheel"
-            if wood:
+            kind="person" if person else "wood" if wood else "wheel"
+            if person:
+                ids=np.unique(stage.actors[stage.names[2]][0])
+                wide,close=portrait(a,b,ids,wide)
+            elif wood:
                 # The coupling is best seen in profile. D24 looks through the front rail.
                 target=[0.,-33.,84.] if d in (0,16,2) else [0.,43.,106.]
                 x,y=np.rint(stage.seq.orbit.anchor+(stage.seq.orbit.basis(d,30)@target)[:2]-[72,89]).astype(int)
@@ -51,9 +72,10 @@ def movie(model,dest,wood=False):
             key=f"{kind}_{d:02}.png"
             book.append(dict(view=d,start=len(book)*3,kind=kind,poster=key,phase=9))
             for t in range(45):
-                shots=[stage.seq.frame(d,t),before.draw(a[t]),stage.draw(b[t]),stage.draw(b[t],2)]
+                shots=[stage.seq.frame(d,t),before.draw(a[t]),stage.draw(b[t]),stage.draw(b[t],4 if person else 2)]
                 images=[Image.fromarray(np.asarray(pic)) for pic in shots]
-                page=poster(images,d,t,"wheel",wide,close,TITLES[model.name]+("   /   Рама и кузов" if wood else "   /   Обод и спицы"))
+                title="Движение фигуры" if person else "Рама и кузов" if wood else "Обод и спицы"
+                page=poster(images,d,t,"person" if person else "wheel",wide,close,TITLES[model.name]+"   /   "+title)
                 if t==8:page.save(dest/key)
                 stream.stdin.write(page.tobytes())
         stream.stdin.close()

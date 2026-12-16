@@ -97,10 +97,16 @@ if __name__=="__main__":
     parser=argparse.ArgumentParser()
     parser.add_argument("model")
     parser.add_argument("dest")
+    parser.add_argument("--report",help="Choose the worst phase on the reimported model")
     parser.add_argument("names",nargs="+",choices=list(TITLES))
     args=parser.parse_args()
     light()
     k=Kernels()
     for unit in args.names:
         key={"chariot_archer":40,"chariot":43,"scythed_chariot":31}[unit]
-        run(k,output_folder(args.model,unit),output_folder(args.dest,unit),key)
+        model=output_folder(args.model,unit)
+        if args.report:
+            report=checked(output_folder(args.report,unit),"audit.json")
+            if report["source"]!=sha(model/"actors.json"):raise ValueError("Check phase source")
+            key=report["summary"]["after"]["phase"]-1
+        run(k,model,output_folder(args.dest,unit),key)

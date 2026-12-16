@@ -20,6 +20,9 @@ def inputs(model):
     a=Stage(output_folder(rec["parent"],name),prev)
     b=Stage(output_folder(rec["rig"],name),model)
     if a.names!=b.names:raise ValueError("Actor set changed")
+    changed=a.names[2] if rec.get("person") else "chariot"
+    if rec.get("person") and not np.array_equal(a.plate,b.plate):
+        raise ValueError("Changed the occupied cart")
     for key in a.names:
         if key=="horse" and "clearance" in rec:
             active=np.array(rec["clearance"]["changed"],int)
@@ -30,7 +33,7 @@ def inputs(model):
                     or np.delete(dx,active).max()>.001):
                 raise ValueError("Check local clearance change")
             continue
-        if key!="chariot" and sha(prev/(key+".glb"))!=sha(model/(key+".glb")):
+        if key!=changed and sha(prev/(key+".glb"))!=sha(model/(key+".glb")):
             raise ValueError("Changed "+key)
     return a,b
 
@@ -44,7 +47,12 @@ def audit(model,dest,samples,wood=False):
     rec=checked(model,"actors.json")
     before,stage=inputs(model)
     rig=output_folder(rec["rig"],model.name)
-    if wood:
+    person=rec.get("person",False)
+    if person:
+        labels=np.load(rig/"standing.npz")["roles"]
+        ids=np.flatnonzero(labels=="Driver")
+        if not len(ids):raise ValueError("Missing driver")
+    elif wood:
         from refine_wood_fit import EDIT
         labels=np.load(rig/"standing.npz")["roles"]
         ids=np.flatnonzero(np.isin(labels,EDIT)&(labels!="Deck"))
@@ -60,7 +68,7 @@ def audit(model,dest,samples,wood=False):
         refs=np.load(samples/"walk_4.npy",mmap_mode="r")[24,:,:,:,3]>127
         rear=[compare(s,refs) for s in (before,stage)]
         if rear[0]["same"]!=45 or rear[1]["same"]!=45:raise ValueError("Lost alternate hip motion")
-    idx,tri,uv,image=before.actors["chariot"]
+    idx,tri,uv,image=before.actors[before.names[2] if person else "chariot"]
     m=np.isin(idx,ids)
     f=tri[m[tri].all(1)]
     from night_hull import render
@@ -74,7 +82,7 @@ def audit(model,dest,samples,wood=False):
             # Fixed reference region around the old part projection, including the
             # edges of the openings. The whole unit remains the comparison target.
             patch=render(stage.lib,left[idx],f,uv,image,seq.orbit.canvas_size)[:,:,3]>127
-            region=ndi.maximum_filter(patch,size=13 if wood else 7)
+            region=ndi.maximum_filter(patch,size=13 if wood or person else 7)
             for i,view in enumerate(views):
                 hit=view[:,:,3]>127
                 nearby[d,t,i]=[(region&truth&~hit).sum(),(region&~truth&hit).sum(),
@@ -87,7 +95,7 @@ def audit(model,dest,samples,wood=False):
         local.append(dict(missing=float(missing),extra=float(extra),mean=float(missing+extra),overlap=float(hit/union)))
     print(model.name,summary,local,flush=True)
     dest.mkdir(exist_ok=False,parents=True)
-    key="wood" if wood else "rims"
+    key="person" if person else "wood" if wood else "rims"
     np.savez(dest/"scores.npz",values=stats,**{key:nearby})
     save(dest/"audit.json",dict(source=sha(model/"actors.json"),summary=summary,rear=rear,**{key:local},
          files={"scores.npz":sha(dest/"scores.npz")}))
