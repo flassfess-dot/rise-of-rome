@@ -109,10 +109,13 @@ def accepted(check):
     return int(invalid[0]) if len(invalid) else len(check)
 
 
-def track(geom,clips):
-    dep,basis,pivot,offset,prior=[geom[k] for k in ("depth","basis","pivot","offset","prior")]
+def track(geom,clips,good=None):
+    dep,basis,pivot,offset=[geom[k] for k in ("depth","basis","pivot","offset")]
     ref=clips['walk'][:,0]
-    good=(prior>=43)&geom['visible']&(ref[:,:,:,3]>0)&(geom['rigid']>0)
+    if good is None:
+        good=(geom["prior"]>=43)&geom['visible']&(ref[:,:,:,3]>0)&(geom['rigid']>0)
+    if good.shape!=dep.shape or good.dtype!=np.bool_:
+        raise ValueError("Check registration mask")
     mask=ndi.binary_erosion(good,structure=np.ones((1,3,3)))
     ids=np.array(np.where(mask)).T
     rng=np.random.default_rng(921)

@@ -70,7 +70,7 @@ def colour_mask(size,uv,faces,chosen):
     return allow
 
 
-def bake(seq,src,dest,parent,cart,mesh,active):
+def bake(seq,src,dest,parent,cart,mesh,active,guide=None):
     data=dest/"surface.glb"
     xyz,_,faces,uv,base=read_mesh(data)
     if cart:base=pixels(*read_glb(parent/"assembly.glb"))
@@ -80,10 +80,20 @@ def bake(seq,src,dest,parent,cart,mesh,active):
     if cart:
         clean=pixels(*read_glb(parent/"cart.glb"))
         allow&=np.all(clean==base,axis=2)
+    seed=base
+    edit=allow
+    if guide is not None:
+        # Keep the previous atlas outside the mobile region of the driver, including
+        # the horse, floor and inner lining. The split cart uses its own lining.
+        seed=pixels(*read_glb(guide/"assembly.glb"))
+        if not np.array_equal(seed[~allow],base[~allow]):raise ValueError("Check prior protected colours")
+        with np.load(src/"standing.npz") as p:driver=active&(p["roles"]=="Driver")
+        edit=allow&colour_mask(len(base),uv,faces,driver[weld])
+        if not edit.any():raise ValueError("No visible driver")
     rays,raw=samples(seq,30,data,rows=seq.period,cap=seq.period*32*seq.orbit.canvas_size**2)
     if raw.shape!=base.shape:raise ValueError("Different colour charts")
     # Keep rays which can influence at least one editable texel.
-    mask=torch.as_tensor(allow,device=rays.device)
+    mask=torch.as_tensor(edit,device=rays.device)
     size=len(base)
     selected=[]
     for block in rays.split(500000):
@@ -91,12 +101,21 @@ def bake(seq,src,dest,parent,cart,mesh,active):
         selected.append(block[mask[y,x]|mask[y+1,x]|mask[y,x+1]|mask[y+1,x+1]])
     rays=torch.cat(selected)
     del selected
-    proposed=refine(base,rays,passes=52,diffusion=.04,anchor=.002,robust_floor=1.6)
+    if guide is None:
+        limit=22
+        proposed=refine(base,rays,passes=52,diffusion=.04,anchor=.002,robust_floor=1.6)
+    else:
+        limit=35
+        proposed=refine(seed,rays,passes=128,diffusion=.015,anchor=.0005,robust_floor=.60)
     count=len(rays)
+    tex=seed.copy()
+    tex[edit]=base[edit]+np.clip(proposed[edit].astype(int)-base[edit],-limit,limit)
+    if guide is not None:
+        from refine_silhouette_integer import integer_fit
+        tex=integer_fit(tex,rays,edit,base,limit,passes=3)
+        if not np.array_equal(tex[~edit],seed[~edit]):raise ValueError("Changed protected atlas")
     del rays
     torch.cuda.empty_cache()
-    tex=base.copy()
-    tex[allow]=base[allow]+np.clip(proposed[allow].astype(int)-base[allow],-22,22)
     file=dest/"walk.glb"
     install(data,file,raw,tex,allow|(raw!=base).any(2))
     if not np.array_equal(pixels(*read_glb(file))[~allow],base[~allow]):
@@ -107,7 +126,11 @@ def bake(seq,src,dest,parent,cart,mesh,active):
         from refine_silhouette_basis import verify_extension
         verify_extension(src/"walk.glb",data)
         linked(data,file)
-    return dict(observed=count,pixels=int(np.any(tex!=base,axis=2).sum()),limit=22),base,tex,allow
+    report=dict(observed=count,pixels=int(np.any(tex!=base,axis=2).sum()),limit=limit)
+    if guide is not None:
+        report.update(previous=sha(guide/"assembly.glb"),driver_pixels=int(np.any(tex!=seed,axis=2).sum()),
+                      permitted=int(edit.sum()),integer=True)
+    return report,base,tex,allow
 
 
 def validate_export(folder,file):
@@ -235,7 +258,15 @@ def export(row,unit,solution,dest):
     replay=replay_error(dest/"surface.glb",mesh,scale,proposed)
     if replay>.008:raise ValueError("GLB playback failed")
     log("verified surface",replay)
-    texture,old,new,mask=bake(seq,src,dest,parent,cart,mesh,allowed)
+    guide=None
+    if "atlas_parent" in check:
+        guide=output_folder(check["atlas_parent"],name)
+        source=read(guide/"result.json")
+        if (not cart or source["source"]!=row[-1] or check["registered"]!=sha(guide/"assembly.glb")
+                or check["overlay"]!=sha(solution/"projected.npy")
+                or any(sha(guide/f)!=v for f,v in source["files"].items())):
+            raise ValueError("Different driver reference")
+    texture,old,new,mask=bake(seq,src,dest,parent,cart,mesh,allowed,guide)
     log("colour",texture)
     validate_export(dest,"walk")
     if check.get("rigid_check"):
@@ -262,6 +293,11 @@ def export(row,unit,solution,dest):
     if not np.allclose([before[:,:,0].mean()*100,before[:,:,0].min()*100,before[:,:,2].mean()],
                        [float(row[j]) for j in (4,5,7)],atol=.000006,rtol=0.):
         raise ValueError("Reference score mismatch")
+    if guide is not None:
+        if not np.array_equal(result[:,:,0],np.load(solution/"projected.npy")):
+            raise ValueError("Post-export silhouette mismatch")
+        compare=np.asarray(read(guide/"scores.json")["values"])[:,:,1]
+        if (result[:,:,0]<compare[:,:,0]).any():raise ValueError("Driver regression")
     delta=result-before
     def stats(r):
         score=r[:,:,0]

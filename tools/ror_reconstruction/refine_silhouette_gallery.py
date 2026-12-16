@@ -97,6 +97,13 @@ def combine(batch,output):
             or info["height"]!=1080 or info["avg_frame_rate"]!="30/1"):raise ValueError(info)
     tmp.rename(dest)
     meta=dict(batch=batch,summary=data["summary"],chapters=chapters,stream=info,video=sha(dest),archive=data["archive"])
+    extra=folder/"evidence/motion.json"
+    if extra.exists():
+        motion=read(extra)
+        if (motion["model"]!=data["models"]["chariot_archer"]["digest"]
+                or any(sha(extra.parent/f)!=v for f,v in motion["files"].items())):
+            raise ValueError("Check driver evidence")
+        meta.update(motion=motion["model"])
     save(folder/"review.json",meta)
     publish(folder,meta)
     print("verified",len(rows),info,flush=True)
