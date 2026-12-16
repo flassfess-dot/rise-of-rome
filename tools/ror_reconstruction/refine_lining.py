@@ -24,13 +24,13 @@ def strips(positions,xyz,faces,template):
 
 
 def transfer(size,uv,faces,param,inside):
-    """Invert only the interior triangles. Exclude shared texels of end caps and outside."""
-    out=np.full((size,size,2),np.nan)
+    """Interpolate surface attributes on selected triangles. Protect shared texels."""
+    out=np.full((size,size,param.shape[1]),np.nan)
     guard=np.zeros((size,size),bool)
     for tri,ok in zip(faces,inside,strict=True):
         a,b,d=uv[tri].astype(float)
         basis=np.array([b-a,d-a])
-        if abs(np.linalg.det(basis))<1.e-7:raise ValueError("Collapsed wall UV")
+        if abs(np.linalg.det(basis))<1.e-7:raise ValueError("Collapsed chart UV")
         x0,y0=np.maximum(0,np.floor(uv[tri].min(0)).astype(int))
         x1,y1=np.minimum(size-1,np.ceil(uv[tri].max(0)).astype(int))
         yy,xx=np.mgrid[y0:y1+1,x0:x1+1]
@@ -46,7 +46,7 @@ def transfer(size,uv,faces,param,inside):
         if ok:out[pixels]=weights[use]@param[tri]
         else:guard[pixels]=True
     good=np.isfinite(out[:,:,0])&~guard
-    if not good.any():raise ValueError("No lining in atlas")
+    if not good.any():raise ValueError("No protected surface in atlas")
     return good,out[good],guard
 
 

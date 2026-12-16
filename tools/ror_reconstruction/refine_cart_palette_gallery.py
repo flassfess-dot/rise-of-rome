@@ -109,6 +109,19 @@ def package(edition):
         paths.extend(folder/p for p in record["files"])
         links=" ".join(f'<a href="deck{d:02}.png">D{d:02}</a>' for d in VIEWS)
         layout=layout.replace("<footer>",f"<p>Настил крупно и отдельно от кузова · {links}</p>\n<footer>")
+    if (folder/"drivers.json").is_file():
+        from refine_driver_review import VIEWS,PHASE
+        record=json.loads((folder/"drivers.json").read_bytes())
+        if (record["sources"]!=movie["sources"] or record["views"]!=list(VIEWS)
+                or record["phase"]!=PHASE or set(record["files"])!={f"drivers{d:02}.png" for d in VIEWS}
+                or any(sha(folder/f)!=h for f,h in record["files"].items())
+                or any(record["drivers"][name]!=[sha(output_folder(movie["compare"],name)/"driver.glb"),
+                                                 sha(folder/name/"driver.glb")] for name in UNITS)):
+            raise ValueError("Check driver comparison")
+        paths.append(folder/"drivers.json")
+        paths.extend(folder/p for p in record["files"])
+        links=" ".join(f'<a href="drivers{d:02}.png">D{d:02}</a>' for d in VIEWS)
+        layout=layout.replace("<footer>",f"<p>Возницы до и после · {links}</p>\n<footer>")
     if any((folder/name/"verified.json").is_file() for name in UNITS):
         from refine_cart_inspect import page as parts_page
         paths.extend(parts_page(folder,movie))

@@ -34,14 +34,15 @@ def observations(seq,k,track,parts):
     if not np.array_equal(faces,f) or not np.array_equal(uv,u) or not np.array_equal(t,tex):
         raise ValueError("Check UVs")
     moving=np.max(np.abs(xyz[:,kind!=0]-xyz[:1,kind!=0]))/seq.orbit.meters_per_pixel
-    if moving>=.001:raise ValueError("Moving boards")
+    if moving>=.001:raise ValueError("Expected a fixed surface")
     size=len(tex)
     start=(int((uv[kind>0]*float(size-1)).min())//128)*128
     side=size-start
     o=seq.orbit
     pts=gpu(xyz/o.meters_per_pixel)
     all_faces=gpu(faces,torch.int32)
-    fixed=gpu(faces[kind[faces[:,0]]!=0],torch.int32)
+    fixed=gpu(faces[(kind[faces]!=0).all(1)],torch.int32)
+    if not len(fixed):raise ValueError("No complete stationary triangle")
     local=gpu((uv*(size-1)-start)/(side-1))
     cam=gpu(np.stack([np.column_stack([o.basis(d,30),[*o.anchor,0]]) for d in range(32)]))
     n,s=xyz.shape[1],o.canvas_size
@@ -49,7 +50,7 @@ def observations(seq,k,track,parts):
     depth=torch.zeros((1,32,s,s),device='cuda',dtype=torch.int32)
     coords=torch.full((32,s,s,2),-1.,device='cuda')
     # The full depth buffer includes the figure, harness, wheels and animals in every pose.
-    # Only the rigid boards are then projected to the image so their UVs cannot leak.
+    # Only complete tagged triangles are then projected, excluding the moving boundary.
     samples=[]
     for p in range(seq.period):
         depth.zero_()

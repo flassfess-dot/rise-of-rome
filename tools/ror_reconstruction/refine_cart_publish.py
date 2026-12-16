@@ -130,7 +130,7 @@ def compare_samples(tile,candidate,rays):
     return matrix
 
 
-def export(previous,output,name,detail=False,highlights=False,grain=False):
+def export(previous,output,name,detail=False,highlights=False,grain=False,garment=False):
     import json,csv
     from night_worker import sha,save,VALIDATOR
     from night_review import playback
@@ -139,6 +139,7 @@ def export(previous,output,name,detail=False,highlights=False,grain=False):
     from refine_cart_palette import observations,setup,chart
     from refine_source import PixelCentre,discover,ASSETS,output_folder
     from refine_cart_angles import read
+    if garment:grain=detail=True
     folder,src,checks=stage(previous,name)
     destination=output_folder(output,name)
     if destination.exists():raise FileExistsError(destination)
@@ -189,6 +190,9 @@ def export(previous,output,name,detail=False,highlights=False,grain=False):
     after[start:,start:]=fitted
     allowed=np.zeros(after.shape[:2],bool)
     allowed[start:,start:]=codes>0
+    if garment:
+        from refine_driver_paint import dress
+        after,extra["garment"]=dress(src,seq,Kernels(),track,after,allowed,held)
     destination.mkdir(parents=True)
     file=destination/"assembly.glb"
     buffers=install(folder/"assembly.glb",file,tex,after,allowed)
@@ -236,10 +240,11 @@ if __name__=="__main__":
     parser.add_argument("names",nargs="*")
     parser.add_argument("--detail",action="store_true",help="Retain more local contrast on registered woodwork")
     surface=parser.add_mutually_exclusive_group()
+    surface.add_argument("--garment",action="store_true",help="Include the grain pass and restore standing figures separately")
     surface.add_argument("--grain",action="store_true",help="Reconstruct board grain and denoise connected material regions")
     surface.add_argument("--highlights",action="store_true",help="Refine visible highlights and painted surfaces")
     args=parser.parse_args()
     light()
     for name in args.names or UNITS:
         if name not in UNITS:raise ValueError("Check cart family")
-        export(args.previous,args.output,name,args.detail or args.highlights or args.grain,args.highlights,args.grain)
+        export(args.previous,args.output,name,args.detail or args.highlights or args.grain,args.highlights,args.grain,args.garment)

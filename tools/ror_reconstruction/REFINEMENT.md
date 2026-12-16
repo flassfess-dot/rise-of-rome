@@ -2265,3 +2265,62 @@ python refine_check_assembly.py crest_v883 parts_v884 chariot_archer --compare p
 пересечений. При повторном импорте в Blender проверены 720 положений
 и возврат к началу цикла. На этом этапе ещё предстоит обновить
 цвет по новой геометрии.
+
+## Цвет одежды и ног в сборке и у отдельного возницы
+
+Опция `--garment` включает обработку деревянных и крашеных частей
+`--grain`, затем уточняет ткань, кожу и обувь. Для наблюдений используются
+только полностью неподвижные треугольники нижней части фигуры.
+Видимость вычисляется с учётом всех деталей каждой позы. Нормали,
+положение и материал ограничивают поиск соседей на поверхности.
+Регуляризация цвета не проходит через границы материалов. Смежные
+участки развёртки защищены с учётом билинейной фильтрации.
+В скрытых местах применено приближённое восстановление.
+
+```powershell
+python refine_cart_publish.py --garment parts_v884 paint_v889 chariot_archer
+python refine_cart_publish.py --garment parts_v851 paint_v889 chariot scythed_chariot
+python refine_cart_overview.py platform_v850 paint_v889 --archer crest_v883 --painted
+python refine_cart_palette_review.py paint_v889 --all --compare paint_v872
+python refine_cart_inspect.py paint_v889 paint_v872 chariot_archer chariot scythed_chariot
+python refine_platform_review.py paint_v889 paint_v872
+python refine_detach.py paint_v889 chariot_archer chariot scythed_chariot --lining
+python refine_driver_review.py paint_v889 paint_v872
+python refine_lining_review.py paint_v889
+python refine_detach_review.py paint_v889
+python refine_detach_gallery.py paint_v889
+python refine_cart_palette_gallery.py paint_v889
+```
+
+Восемь листов `drivers*.png` показывают спрайт и обе версии в одном
+масштабе, рядом обе отдельные фигуры с более низкой камеры.
+Изменение геометрии в этой паре выпусков касается только стенки и
+накладок колесницы с лучником. Движения всех трёх возниц совпадают.
+
+| Модель | Средний IoU | Ошибка RGB до | После | Улучшено из 1 440 |
+| --- | ---: | ---: | ---: | ---: |
+| Лучник | 93,913 % | 20,0019 | 19,9210 | 1 233 |
+| Обычная | 95,896 % | 19,3634 | 19,2085 | 1 440 |
+| Серпоносная | 96,047 % | 21,6467 | 21,3667 | 1 440 |
+
+Средняя ошибка RGB на общей области спрайта и рендера снизилась
+с 20,3373 до 20,1654. У лучника в 207 кадрах она выросла, максимум
+на 0,1525. На всех трёх фигурах собрано 4 689 615 наблюдений.
+В `colour.json` раздел `garment` хранит отдельные ошибки на проекциях
+обуви, кожи, ткани. В тесте `held` только последний проход по цвету
+работает без восьми направлений. У лучника на этих направлениях
+ошибка по нижней части фигуры выросла с 27,06 до 27,91. У других
+двух возниц она снизилась с 26,87 до 25,82 и с 35,71 до 29,49.
+В этой проверке исходный атлас и геометрия уже видели все направления.
+
+Проверки Blender для трёх пар отдельных файлов покрывают все 45 ключей,
+промежутки между ними и замыкание. Максимальная разница с общей сборкой
+меньше 0,000011 пикселя. Общий архив обновлён как `combined890_models.zip`.
+В галерее `compare_v891` использованы новые листы трёх колесниц и
+проверенные листы остальных юнитов из `compare_v765`.
+
+```powershell
+python refine_asset_diagnose.py combined890 compare_v891 chariot_archer chariot scythed_chariot
+python refine_asset_gallery.py combined890 compare_v891 --reuse compare_v765
+python refine_asset_movie.py compare_v891
+```
