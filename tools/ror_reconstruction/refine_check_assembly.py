@@ -18,7 +18,7 @@ def read(path):
     return json.loads(path.read_bytes())
 
 
-def check(name,version,output):
+def check(name,version,output,compare=None):
     if not __debug__:raise RuntimeError("Run with checks enabled")
     root=ROOT/"experiments"
     src=output_folder(version,name)
@@ -31,7 +31,7 @@ def check(name,version,output):
               corrective=read(src/"corrective.json"),bones=geo["bones"])
     assert valid_standing(data),name
     meta=data["corrective"]["standing"]
-    previous=output_folder("standing_v575" if name=="chariot_archer" else "family_v327",name)
+    previous=output_folder(compare or ("standing_v575" if name=="chariot_archer" else "family_v327"),name)
     old=read(previous/"report.json")
     assert verified(previous)
     assert record["registration"]==old["registration"] and record["previous_hash"]==old["previous_hash"]
@@ -70,6 +70,24 @@ def check(name,version,output):
         assert (rig.ids[rigid,0]==meta["station"]).all() and (rig.weights[rigid,0]==1).all()
         assert not raw["shape"][:,rigid].any()
         assert np.max(np.abs(raw["points"][:,rigid]-raw["base"][rigid]))<.001
+        if "fit" in meta:
+            from refine_cart_views import FIXTURES
+            fit=meta["fit"]
+            fit_dir=output_folder(fit["version"],name)
+            stats=read(fit_dir/"fit.json")
+            assert all(fit[key]==stats[key] for key in ("source","hash","evidence","before","after"))
+            assert stats["hash"]==sha(fit_dir/"fit.npz") and stats["source"]==sha(previous/"walk.glb")
+            assert fit["before"]<fit["after"] and old["after"]["mean"]<record["after"]["mean"]
+            assert 0<fit["offset_px"]<18 and meta["tile"]["measured_texels"]>0
+            with np.load(fit_dir/"fit.npz") as fitted,np.load(previous/"correction.npz") as ref:
+                selected=fitted["vertex"]
+                assert np.array_equal(selected,np.flatnonzero(np.isin(tags,FIXTURES)))
+                assert len(selected)==fit["vertices"] and np.array_equal(tags[selected],fitted["labels"])
+                assert np.array_equal(fitted["reference"],ref["base"][selected])
+                assert np.array_equal(fitted["reference"]+fitted["delta"],raw["base"][selected])
+                keep=np.isin(tags,["Deck","Wheel.R","Wheel.L"])|pack["sole"]
+                assert np.array_equal(ref["base"][keep],raw["base"][keep])
+                assert np.max(np.abs(raw["points"][:,keep]-ref["points"][:,keep]))<.001
         if name=="chariot_archer":
             x,y,z=raw["base"].T
             left=driver&(x< -85.)&(z>156.)
@@ -104,6 +122,7 @@ if __name__=="__main__":
     parser.add_argument("version")
     parser.add_argument("output")
     parser.add_argument("units",nargs="+")
+    parser.add_argument("--compare",help="Earlier checked rig in the centre of the video")
     args=parser.parse_args()
     throttle(1)
-    for name in args.units:check(name,args.version,args.output)
+    for name in args.units:check(name,args.version,args.output,args.compare)

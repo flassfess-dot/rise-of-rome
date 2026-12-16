@@ -28,10 +28,10 @@ from refine_impact import sweep
 from refine_cabin_color import paint_interior,separate_colours
 
 
-def run(unit,parent,version,coach=False):
+def run(unit,parent,version,coach=False,fit=None):
     start=time.monotonic()
     name=unit.name
-    coach=coach or name!="chariot_archer"
+    coach=coach or fit is not None or name!="chariot_archer"
     def tick(item):print(name,round(time.monotonic()-start,1),item,flush=True)
     src=output_folder(parent,name)
     dest=output_folder(version,name)
@@ -118,6 +118,10 @@ def run(unit,parent,version,coach=False):
     torch.cuda.empty_cache()
     adjusted,points,bounds=guard(body,rig,trial,tick,gradual=True,locked=locked)
     torch.cuda.empty_cache()
+    if fit is not None:
+        from refine_cart_fit import apply_fit
+        body,points,calibration=apply_fit(output_folder(fit,name),body,rig,adjusted,points,tags,j,k,scale)
+        tick(("cabinet",calibration))
     hits=sweep(k,body,rig,adjusted,128)
     tick(("full sweep",len(hits)))
     if len(hits):raise ValueError("Intersections at high sampling rate")
@@ -133,6 +137,7 @@ def run(unit,parent,version,coach=False):
     if coach:
         info["roles"]={key:int((tags==key).sum()) for key in np.unique(tags)}
         info["rigid_structure"]=int(fixed_parts.sum())
+    if fit is not None:info["fit"]=calibration
     save(dest/"standing.json",info)
     save(dest/"bounds.json",bounds)
     np.savez(dest/"standing.npz",index=index,used=used,inside=inside,sole=sole,floor=floor,removed_fixed=removed,**(dict(roles=tags) if coach else {}))
@@ -158,12 +163,18 @@ def run(unit,parent,version,coach=False):
     tile=dict(rays=int(wall.sum()),side=len(tex)-original,covered=covered)
     tick(("visible",tile))
     settings.update(all_visible=True,rays=len(rays))
+    observation=None
+    if fit is not None:
+        from refine_wood_color import support_map
+        evidence=support_map(rays,len(tex),original)
+        observation=tex,evidence
+        tile["measured_texels"]=int((evidence>=1.).sum())
     del rays
     torch.cuda.empty_cache()
     tex,tile["interior"]=separate_colours(tex,base,body,inside,scale,original,name)
     if coach:
         from refine_wood_color import wood_texture
-        tex,tile["wood"]=wood_texture(tex,base,body,tags,scale,original,name)
+        tex,tile["wood"]=wood_texture(tex,base,body,tags,scale,original,name,observation)
     tick(("interior",tile["interior"]))
     replace_atlas(base,dest/"walk.glb",tex)
     item=audit(seq,src,prev,dest,body,rig,plan,adjusted)
@@ -184,6 +195,7 @@ if __name__=="__main__":
     parser.add_argument("case")
     parser.add_argument("--version",required=True)
     parser.add_argument("--coach",action="store_true",help="Reconstruct frame and open painted compartment separately")
+    parser.add_argument("--fit",help="Apply a checked multi-view fit to the rigid body")
     args=parser.parse_args()
     version,name=args.case.split("/")
     device=os.environ.get("CUDA_VISIBLE_DEVICES")
@@ -191,4 +203,4 @@ if __name__=="__main__":
     if device is None:os.environ.pop("CUDA_VISIBLE_DEVICES",None)
     else:os.environ["CUDA_VISIBLE_DEVICES"]=device
     torch.set_num_threads(1)
-    run(discover(ASSETS)[name],version,args.version,args.coach)
+    run(discover(ASSETS)[name],version,args.version,args.coach,args.fit)

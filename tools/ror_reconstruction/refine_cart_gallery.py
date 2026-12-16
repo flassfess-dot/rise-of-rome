@@ -87,7 +87,7 @@ small{color:#91acbf}button:focus-visible,a:focus-visible{outline:2px solid #ffc9
 @media(max-width:680px){button{font-size:14px;padding:7px 10px}header a{margin:0 12px 0 0}.pair{flex-flow:column}canvas{max-width:430px;margin:auto}}
 </style></head>
 <body><main>
-<header><h1>Колесницы</h1><div><a id="glb">Модель GLB</a><a id="mp4">Видео MP4</a><a id="proof">Проверки</a></div></header>
+<header><h1>Колесницы</h1><div>%%OVERVIEW%%<a id="glb">Модель GLB</a><a id="mp4">Крупный план</a><a id="proof">Проверки</a></div></header>
 <nav id="units" aria-label="Выбор колесницы"></nav>
 <p id="stat"></p>
 <h2>Детали в 32 ракурсах</h2>
@@ -102,7 +102,7 @@ small{color:#91acbf}button:focus-visible,a:focus-visible{outline:2px solid #ffc9
 <p id="detail"></p><small>Показана шестая фаза. Числа усреднены по всем 45 фазам выбранного ракурса. Участки за контуром относятся к ближайшей видимой поверхности. Недостающие пиксели к частям модели не привязываются.</small>
 </section>
 <h2>Цикл движения</h2>
-<p>Сверху показан спрайт рядом с предыдущей и новой моделями. Нижний показывает человека, пустой кузов и раздвинутые для осмотра детали.</p>
+<p>Сверху показан спрайт рядом с предыдущей и новой моделями. Внизу показаны возница, пустой кузов и раздвинутые для осмотра детали.</p>
 <div id="jump" class="row"></div>
 <video id="film" controls playsinline preload="metadata"></video>
 <div class="row"><button id="repeat" aria-pressed="false">Повторять выбранный ракурс</button><button id="slow" aria-pressed="false">Скорость ×0,5</button></div>
@@ -148,7 +148,7 @@ function choose(i){
   el('mp4').href=r.name+'/compare.mp4';film.poster=r.name+'/D08.png';film.src=r.name+'/compare.mp4';
   block=0;el('repeat').setAttribute('aria-pressed',loop=false);el('slow').setAttribute('aria-pressed',false);
   film.playbackRate=1;active('jump',block);
-  el('stat').textContent=r.nodes+' объектов на одном скелете. Среднее совпадение силуэта с оригиналом у предыдущей модели '+fmt(r.previous)+', у новой '+fmt(r.now)+'.';
+  el('stat').textContent=r.nodes+' объектов на одном скелете. Среднее совпадение силуэта с оригиналом у предыдущей модели '+fmt(r.previous)+', у новой '+fmt(r.now)+'. Средняя ошибка цвета RGB у прежней модели '+r.oldColor.toFixed(2).replace('.',',')+', у новой '+r.color.toFixed(2).replace('.',',')+'.';
   el('note').textContent=i===0?'Чтобы проверить лук, по очереди выберите «Возница» и «Без возницы». Вся дуга должна оставаться с человеком. Участок у руки восстановлен по проекциям, оба конца сохранены из прошлой модели.':'В режиме «Рама и пол» убраны кузов, возница, колёса и лошади. Обратите внимание на форму открытой задней части и на крепление переднего борта.';
   paint()
 }
@@ -223,8 +223,21 @@ def gallery(out):
             focus.append([*np.rint(pos-124.).clip(0,still["tiles"]-248).astype(int).tolist(),248])
         records.append(dict(name=name,title=title,focus=focus,errors=details,views=verification["views"],nodes=len(rec["nodes"]),
             previous=verification["previous"]["mean"],now=verification["current"]["mean"],
-            color=verification["current"]["rgb_mae"],gap=rec["minimum"],size=still["tiles"]))
-    text=HTML.replace("%%UNITS%%",json.dumps(records,ensure_ascii=False)).replace("%%MODES%%",json.dumps(MODES,ensure_ascii=False))
+            oldColor=verification["previous"]["rgb_mae"],color=verification["current"]["rgb_mae"],gap=rec["minimum"],size=still["tiles"]))
+    overview=""
+    if (directory/"overview.json").is_file():
+        video=json.loads((directory/"overview.json").read_bytes())
+        if set(video["files"])!={"overview.mp4","overview.png"} or video["period"]!=45:
+            raise ValueError("Invalid overview files")
+        for file,digest in video["files"].items():
+            if sha(directory/file)!=digest:raise ValueError(f"{file} changed")
+        for record in records:
+            name=record["name"]
+            proof=json.loads((directory/name/"parts.json").read_bytes())
+            if video["sources"][name]!=[proof["source"],proof["output"]] or video["views"]!=record["views"]:
+                raise ValueError("Overview from another assembly")
+        overview='<a href="overview.mp4">Все три в движении</a>'
+    text=HTML.replace("%%OVERVIEW%%",overview).replace("%%UNITS%%",json.dumps(records,ensure_ascii=False)).replace("%%MODES%%",json.dumps(MODES,ensure_ascii=False))
     (directory/"index.html").write_text(text,encoding="utf-8")
     print(directory/"index.html",flush=True)
 

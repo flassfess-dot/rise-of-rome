@@ -8,7 +8,76 @@ from refine_source import ROOT
 from rig_gltf import read_mesh
 
 
-def wood_texture(tex,path,mesh,roles,scale,start,name):
+def observed_finish(base,observed,coverage,panel,edge,wood,metal):
+    """Transfer local contrast where the registered samples agree with the surface material."""
+    red,green,blue=observed.T
+    indigo=(blue>1.41*red+8.)&(blue>1.25*green)
+    warm=(red>blue*1.17+4.)&(red>green*.94)
+    dark=observed.max(axis=1)<49.
+    grey=(np.ptp(observed,axis=1)<44.)&~indigo
+    compatible=dark|np.where(panel&~edge,indigo,np.where(metal,grey,warm))
+    # No observation means there is no evidence to brighten a dark recess.
+    # Take the observed lighting but suppress clothing projected onto timber.
+    strength=1.-np.exp(-coverage/3.5)
+    prior=base.copy()
+    prior[wood]*=.76
+    prior[panel&~edge]*=.71
+    prior[edge]*=.82
+    light=np.array([.23,.57,.20])
+    change=(observed-prior)@light
+    guided=prior+np.clip(change,-46.,30.)[:,None]*.42
+    weight=np.where(compatible,.84,.12)[:,None]
+    adjusted=guided+(observed-guided).clip(-128.,128.)*weight
+    return prior+(adjusted-prior)*strength[:,None]
+
+
+def support_map(rays,size,start):
+    """Bilinear ray weight in the newly unwrapped region, independent of observed RGB."""
+    import torch
+    side=size-start
+    weights=torch.zeros(side*side,device=rays.device)
+    for part in rays.split(500000):
+        pos=part[:,:2]*(size-1)-start
+        local=pos[(pos>=0.).all(1)].clamp_max(side-1.)
+        ij=local.floor().long().clamp_max(side-2)
+        x,y=(local-ij).unbind(1)
+        i=ij[:,1]*side+ij[:,0]
+        for offset,w in ((0,(1.-x)*(1.-y)),(1,x*(1.-y)),(side,(1.-x)*y),(side+1,x*y)):
+            weights.index_add_(0,i+offset,w)
+    return weights.reshape(side,side).cpu().numpy()
+
+
+def surface_finish(value,target,mask,role,edge):
+    """Filter each UV region separately. Leave the protected deck clear even under the shoes."""
+    out=value.astype(float).copy()
+    # Isolated subpixel colour estimates may alternate abruptly between adjacent
+    # texels. Keep the high-frequency component of panel paint and soften timber.
+    code=np.where((role==2)&edge,7,role)
+    for k in np.unique(code):
+        use=code==k
+        if k==1:
+            out[use]=target[use]
+            continue
+        selected=mask.copy()
+        selected[mask]=use
+        box=ndi.find_objects(selected.astype(np.uint8))[0]
+        selected=selected[box]
+        block=np.zeros(selected.shape+(4,),np.float32)
+        block[selected,:3]=value[use]
+        block[selected,3]=1.
+        radius=1.1 if k!=2 else .89
+        sm=ndi.gaussian_filter(block,(radius,radius,0.),mode="constant")[selected]
+        smooth=sm[:,:3]/np.maximum(sm[:,3:],1.e-6)
+        detail=.29 if k==2 else .11
+        out[use]=smooth+(value[use]-smooth)*detail
+        # The thin rim must not share the base's colour or catch blue cloth
+        # across an occlusion. Preserve the edge profile in surface coordinates.
+        if k in (3,7):out[use]=.64*out[use]+.34*target[use]
+        if k in (4,5):out[use]=.71*out[use]+.21*target[use]
+    return out
+
+
+def wood_texture(tex,path,mesh,roles,scale,start,name,observation=None):
     from refine_woodwork import CARTS
     c=CARTS[name]
     xyz,_,faces,uv,_=read_mesh(path)
@@ -86,6 +155,12 @@ def wood_texture(tex,path,mesh,roles,scale,start,name):
     keep=(panel&~edge&(current[:,2]>current[:,0]*1.65))|(edge&(current[:,0]>current[:,2]*1.25))
     fade=np.where(keep,.55,np.where(role==1,.22,.11))
     value=target+np.clip(current-target,-95,95)*fade[:,None]
+    if observation is not None:
+        source,support=observation
+        neutral=(panel&edge&metal)|((role==6)&front)
+        value=observed_finish(target,source[y0,x0].astype(float),support[m],panel,edge,
+                              rack|timber,neutral)
+        value=surface_finish(value,target,m,role,edge)
     out=tex.copy()
     out[y0,x0]=np.clip(value,0,255).round().astype(np.uint8)
     # Pad the gutters without touching another object's covered texels.
