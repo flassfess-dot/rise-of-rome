@@ -1,4 +1,4 @@
-"""Fit one smooth pre-skin trajectory per person from the full set of obstructed views."""
+"""Fit shared pre-skin trajectories of passengers and horses in all obstructed views."""
 import argparse
 from shutil import copyfile
 
@@ -20,8 +20,8 @@ from refine_wood_fit import Wood,MODELS
 
 
 class Passenger(Wood):
-    def __init__(self,k,src,seq,pack,f,tag,sk):
-        super().__init__(k,src,seq,pack,f,tag,sk,driver=True)
+    def __init__(self,k,src,seq,pack,f,tag,sk,horse=False):
+        super().__init__(k,src,seq,pack,f,tag,sk,driver=not horse,horse=horse)
         self.w=gpu(pack["weights"])
         self.proj=(self.w.T@self.w+.08*torch.eye(self.w.shape[1],device="cuda")).inverse()@self.w.T
 
@@ -66,10 +66,8 @@ def check(a,d):
 
 
 @torch.no_grad()
-def optimize(a,steps,cap):
+def optimize(a,steps,cap,strength):
     blur=diffuse(a)
-    strength=((a.v[:,2]-104.)/32.).clamp(0,1)
-    strength=strength.square()*(3.-2.*strength)
     budget=cap*strength[None,:,None]
     live=(strength>0).int()
     d=torch.zeros_like(a.prev)
@@ -125,7 +123,7 @@ def secure(a,d,live,budget,rounds=10,initial=120):
         reduced=norm*falloff
         budget=torch.minimum(budget,torch.where((falloff<1.)[None,:,None],reduced[None,:,None],budget))
         d=bound(d,budget)
-    raise ValueError("Check driver collisions and shape")
+    raise ValueError("Check collisions and shape")
 
 
 def refine(a,d,live,budget,steps):
@@ -302,7 +300,7 @@ def opening(a,d,live,budget,seq):
 
 
 
-def prove(k,pack,f,sk):
+def prove(k,pack,f,sk,tolerance=0.):
     v=pack["base"]
     mesh=trimesh.Trimesh(v,f,process=False)
     if not mesh.is_volume:raise ValueError("Check geometry")
@@ -313,30 +311,60 @@ def prove(k,pack,f,sk):
     if len(hits):
         margin=np.vstack(list(gaps(v,f,sk,shape,hits)))
         near=float(margin.min())
-        bad=hits[margin.min(1)<=0.]
+        bad=hits[margin.min(1)<=tolerance]
         print("sweep",len(hits),near,len(bad),flush=True)
         if len(bad):return None,np.unique(f[bad[:,1:]])
     return dict(sampled=5760,signals=len(hits),narrow=len(hits)*17,minimum=near),None
 
 
-def fit(k,src,dest,steps,cap,candidate=None):
+def reach(a,seq):
+    def ramp(x):
+        x=x.clamp(0,1)
+        return x*x*(3.-2.*x)
+    z=a.orig[:,:,2].amin(0)
+    # Lock the support vertices in all poses. Modest freedom at the fetlock.
+    strength=ramp((z-4.)/13.)*(.29+.33*ramp((z-20.)/32.)+.38*ramp((z-60.)/38.))
+    if seq.unit.name=="chariot_archer":
+        from refine_waist_sources import cameras
+        cam=gpu(cameras(seq)[0][24])
+        pix=a.orig@cam[:,:3].T+cam[:,3]
+        x,y=pix[:,:,:2].unbind(-1)
+        dist=torch.maximum(torch.maximum(39.-x,x-112.),torch.maximum(54.-y,y-77.))
+        strength*=ramp((dist.amin(0)-4.)/11.)
+    return strength
+
+
+def fit(k,src,dest,steps,cap,candidate=None,horse=False,proposal=False):
     checked(src,"result.json")
     pack,f,tag,sk=read(src)
     if not np.allclose(schedule(45,len(pack["shape"])),pack["weights"],atol=1.e-7):
         raise ValueError("Check timing")
     seq=PixelCentre(discover(ASSETS)[src.name])
-    a=Passenger(k,src,seq,pack,f,tag,sk)
+    a=Passenger(k,src,seq,pack,f,tag,sk,horse)
     if steps<1 or cap<=0:raise ValueError("Check solver parameters")
-    strength=((a.v[:,2]-104.)/32.).clamp(0,1)
-    budget=cap*(strength.square()*(3.-2.*strength))[None,:,None]
+    if horse:
+        strength=reach(a,seq)
+    else:
+        strength=((a.v[:,2]-104.)/32.).clamp(0,1)
+        strength=strength.square()*(3.-2.*strength)
+    budget=cap*strength[None,:,None]
     live=(strength>0).int()
     if candidate is None:
-        d=resolve(a,optimize(a,steps,cap),live,budget)
+        d=optimize(a,steps,cap,strength)
+        if not horse or check(a,d)["worst"]<1:d=resolve(a,d,live,budget)
     else:
         d=gpu(np.load(candidate))
         if (d.shape!=a.prev.shape or not torch.isfinite(d).all() or
                 (d.norm(dim=2,keepdim=True)>budget+.00001).any() or a.contacts(d) is not None):
             raise ValueError("Invalid candidate")
+    if proposal:
+        if candidate or not horse:raise ValueError("Proposals require a new horse solve")
+        # Save an intermediate control array for donor matching, never an approved model.
+        dest.mkdir(exist_ok=False,parents=True)
+        np.save(dest/"delta.npy",d.cpu().numpy())
+        save(dest/"proposal.json",dict(source=sha(src/"result.json"),steps=steps,cap=cap,
+             files={"delta.npy":sha(dest/"delta.npy")}))
+        return
     for attempt in range(6):
         if src.name=="chariot_archer":d=opening(a,d,live,budget,seq)
         result=check(a,d)
@@ -347,20 +375,25 @@ def fit(k,src,dest,steps,cap,candidate=None):
         p[:,mask]=a.pose(d).cpu().numpy()
         q=pack["shape"].copy()
         q[:,mask]+=updates
-        fixed=~mask|(pack["base"][:,2]<=104.)
+        fixed=~mask
+        fixed[mask]=(live==0).cpu().numpy()
+        if horse:
+            low=pack["points"][:,mask,2].min(1)
+            if np.abs(low-p[:,mask,2].min(1)).max()>.0001:raise ValueError("Ground contact changed")
         if (not np.isfinite(p).all() or not np.array_equal(q[:,fixed],pack["shape"][:,fixed])
                 or np.abs(p[:,fixed]-pack["points"][:,fixed]).max()>.0001):
             raise ValueError("Changed protected parts")
         p[:,fixed]=pack["points"][:,fixed]
         changed=dict(pack,shape=q,points=p)
-        proof,bad=prove(k,changed,f,sk)
+        proof,bad=prove(k,changed,f,sk,.015 if horse else 0.)
         if bad is None:break
         affected=bad[mask[bad]]
-        if not len(affected):raise ValueError("Collision outside the driver")
+        if not len(affected):raise ValueError("Collision outside the selected actor")
         hold=torch.zeros(a.n,dtype=torch.bool,device=d.device)
         hold[a.invert[gpu(affected,torch.long)]]=True
         budget*=soften(a.faces.long(),hold,5)[None,:,None]
-        d=resolve(a,focus(a,bound(d,budget),live,budget),live,budget)
+        d=focus(a,bound(d,budget),live,budget)
+        if not horse or check(a,d)["worst"]<1:d=resolve(a,d,live,budget)
     else:raise ValueError("Persistent contact")
     if (result["gain"]<=0 or result["lost"] or result["acc"]>.65 or result["area"]<.495
             or result["short"]<.74 or result["long"]>1.26):
@@ -369,7 +402,7 @@ def fit(k,src,dest,steps,cap,candidate=None):
     for file in ("skin.npz","standing.npz","surface.npz"):copyfile(src/file,dest/file)
     np.savez(dest/"correction.npz",**changed)
     save(dest/"result.json",dict(parent=src.parent.name,source=sha(src/"result.json"),after=result,
-         proof=proof,candidate=sha(candidate) if candidate else None,steps=steps,cap=cap,files={p.name:sha(p) for p in dest.iterdir()}))
+         proof=proof,horse=horse,candidate=sha(candidate) if candidate else None,steps=steps,cap=cap,files={p.name:sha(p) for p in dest.iterdir()}))
 
 
 if __name__=="__main__":
@@ -380,9 +413,11 @@ if __name__=="__main__":
     parser.add_argument("--steps",type=int,default=96)
     parser.add_argument("--cap",type=float,default=4.35)
     parser.add_argument("--candidate")
+    parser.add_argument("--horse",action="store_true")
+    parser.add_argument("--proposal-only",action="store_true")
     args=parser.parse_args()
     light()
     k=Kernels()
     for name in args.names:
         candidate=output_folder(args.candidate,name)/"delta.npy" if args.candidate else None
-        fit(k,output_folder(args.source,name),output_folder(args.dest,name),args.steps,args.cap,candidate)
+        fit(k,output_folder(args.source,name),output_folder(args.dest,name),args.steps,args.cap,candidate,args.horse,args.proposal_only)

@@ -32,6 +32,7 @@ def poster(shots,d,t,kind,wide,close,heading=None):
     pen=ImageDraw.Draw(page)
     title,labels={
         "donor":("Круп и задние ноги   /   Перенос с коня всадника",["Тяжёлая кавалерия в игре","Конь до переноса","Конь после переноса","В сборе"]),
+        "team":(heading,["Оригинал в игре","До правки","После правки","Без колесницы"]),
         "person":(heading,["Оригинал в игре","До правки","После правки","Фигура отдельно"]),
         "wheel":(heading,["Оригинал в игре","До правки","После правки","Колесница отдельно"]),
         "horse":("Круп и задние ноги",["Конь до правки","Конь после правки","Оригинал в игре","В сборе"]),
@@ -44,7 +45,7 @@ def poster(shots,d,t,kind,wide,close,heading=None):
     pen.line((32,76,1888,76),"#32465b",width=3)
     pen.line((32,76,32+1856*(t+1)/45,76),NEW,width=3)
     for i,(x,im,text) in enumerate(zip(COLS,shots,labels,strict=True)):
-        pen.text((x,96),text,NEW if i==({"horse":1,"compare":2,"stride":2,"wheel":2,"person":2,"donor":2}.get(kind,3)) else INK,font=font(26,True))
+        pen.text((x,96),text,NEW if i==({"horse":1,"compare":2,"stride":2,"wheel":2,"person":2,"team":2,"donor":2}.get(kind,3)) else INK,font=font(26,True))
         pen.rectangle((x,142,x+447,437),fill="#213041")
         full=im.crop(wide)
         s=min(446/full.width,294/full.height)

@@ -92,6 +92,7 @@ def publish(src,model,report,movie,ref,dest):
     wheel="rims" in check
     wood="wood" in check
     person="person" in check
+    horse="horse" in check
     motion=stage.positions
     if "previous" in rec:
         prior=output_folder(rec["parent"],src.name)
@@ -122,11 +123,16 @@ def publish(src,model,report,movie,ref,dest):
             centres=sk.joints[joints(sk)]
         for v in views["views"]:
             basis=np.asarray(v["basis"])
-            hip=np.array([0.,-33.,68.])
+            side=0.
+            if horse and src.name=="scythed_chariot":
+                side=54. if basis[2,0]>=0 else -54.
+            hip=np.array([side,-33.,68.])
             v["hip"]=(v["offset"]+(basis@hip)[:2]).tolist()
             if wheel:
                 projected=centres@basis.T
                 v["detail"]=(v["offset"]+projected[projected[:,2].argmax(),:2]).tolist()
+            elif horse:
+                v["detail"]=(v["offset"]+(basis@np.array([side,-159.,85.]))[:2]).tolist()
             elif person:
                 target=np.array([0.,25.,158.] if src.name=="chariot_archer" else [0.,52.,162.])
                 v["detail"]=(v["offset"]+(basis@target)[:2]).tolist()
@@ -136,9 +142,9 @@ def publish(src,model,report,movie,ref,dest):
             else:v["detail"]=v["hip"]
     positions=np.rint(motion*64)
     if abs(positions).max()>=32767:raise ValueError("Pose exceeds playback range")
-    data=dict(unit=src.name,wheel=wheel,wood=wood,person=person,actors=pack,motion=encode(positions.astype("<i2")),count=positions.shape[1],views=views["views"],
+    data=dict(unit=src.name,wheel=wheel,wood=wood,person=person,horse=horse,actors=pack,motion=encode(positions.astype("<i2")),count=positions.shape[1],views=views["views"],
               paths={key:link(model/(key+".glb")) for key in (*stage.names,"assembly")},
-              ms=stage.seq.unit.ms,video=link(movie/"models.mp4"),poster=link(movie/(film["chapters"][0]["poster"] if person else "wood_08.png" if wood else "wheel_00.png" if wheel else "rear_24.png")),
+              ms=stage.seq.unit.ms,video=link(movie/"models.mp4"),poster=link(movie/(film["chapters"][0]["poster"] if person or horse else "wood_08.png" if wood else "wheel_00.png" if wheel else "rear_24.png")),
               chapters=film["chapters"],summary=check["summary"],rear=check["rear"],checks=rec["checks"])
     template=Path(__file__).with_name("actor_viewer.html").read_text(encoding="utf-8")
     page=template.replace("__DATA__",json.dumps(data,ensure_ascii=False,separators=(",",":")))

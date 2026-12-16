@@ -51,17 +51,35 @@ def movie(model,dest,wood=False):
     rec=checked(model,"actors.json")
     before,stage=inputs(model)
     person=rec.get("person",False)
+    horse=rec.get("horse",False)
+    if horse:
+        src=output_folder(rec["rig"],model.name)
+        labels=np.load(src/"standing.npz")["roles"]
+        rest=np.load(src/"correction.npz")["base"]
+        animal=np.char.startswith(labels,"Horse")
     sk=Skin.load(output_folder(rec["rig"],model.name)/"skin.npz")
     centres=sk.joints[controls(sk)]
     dest.mkdir(exist_ok=False,parents=True)
     file=dest/"models.mp4"
     book=[]
     with subprocess.Popen(encoder(file),stdin=subprocess.PIPE,env=encoder_environment()) as stream:
-        for d in ((8,7,9,0,16,24,25,20,28,2) if wood or person else ANGLES):
+        order=(8,7,9,0,16,24,25,20,28,2) if wood or person else ANGLES
+        if horse:order=(0,16,20,28,24,31,2,18,8,30)
+        for d in order:
             a,b=before.projected(d),stage.projected(d)
             wide,close=crops(stage.seq,centres,d,a,b)
             kind="person" if person else "wood" if wood else "wheel"
-            if person:
+            if horse:
+                kind="team"
+                selected=animal.copy()
+                if model.name=="scythed_chariot":
+                    left=labels=="Horse.L"
+                    right=labels=="Horse.R"
+                    selected=left if a[:,left,2].mean()>a[:,right,2].mean() else right
+                window=(rest[:,1]>-76.) if d in (0,16,20,28,24,31) else (rest[:,1]<-118.)
+                ids=np.flatnonzero(window&selected)
+                wide,close=portrait(a,b,ids,wide)
+            elif person:
                 ids=np.unique(stage.actors[stage.names[2]][0])
                 wide,close=portrait(a,b,ids,wide)
             elif wood:
@@ -72,10 +90,12 @@ def movie(model,dest,wood=False):
             key=f"{kind}_{d:02}.png"
             book.append(dict(view=d,start=len(book)*3,kind=kind,poster=key,phase=9))
             for t in range(45):
-                shots=[stage.seq.frame(d,t),before.draw(a[t]),stage.draw(b[t]),stage.draw(b[t],4 if person else 2)]
+                shots=[stage.seq.frame(d,t),before.draw(a[t]),stage.draw(b[t]),stage.draw(b[t],1 if horse else 4 if person else 2)]
                 images=[Image.fromarray(np.asarray(pic)) for pic in shots]
                 title="Движение фигуры" if person else "Рама и кузов" if wood else "Обод и спицы"
-                page=poster(images,d,t,"person" if person else "wheel",wide,close,TITLES[model.name]+"   /   "+title)
+                if horse:title="Круп и задние ноги" if d in (0,16,20,28,24,31) else "Передняя часть упряжки"
+                page=poster(images,d,t,"team" if horse else "person" if person else "wheel",
+                            wide,close,TITLES[model.name]+"   /   "+title)
                 if t==8:page.save(dest/key)
                 stream.stdin.write(page.tobytes())
         stream.stdin.close()

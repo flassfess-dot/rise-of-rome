@@ -1,4 +1,4 @@
-"""Publish the revised chassis or passengers only after validating the exact reimports."""
+"""Publish the revised chassis, passengers or horses only after validating the exact reimports."""
 import argparse
 from hashlib import sha256
 from zipfile import ZipFile,ZIP_DEFLATED
@@ -33,9 +33,22 @@ def proof(summary,body,rec,rig):
         raise ValueError("Check clearance or the separate imports")
 
 
-def delivery(root,name,person=False):
+# Each stage has separate immutable reports. A repeat run may use new labels.
+TEAMS={
+    "chariot_archer":("herd_v1318","audit_v1319","canter_v1319","body_v1319",
+            "stable_v1319","tracks_v1319","marks_v1319"),
+    "chariot":("herd_v1315","audit_v1316","canter_v1316","body_v1316",
+            "stable_v1316","tracks_v1313","marks_v1312"),
+    "scythed_chariot":("herd_v1311","audit_v1312","canter_v1312","body_v1312",
+            "stable_v1313","tracks_v1313","marks_v1312"),
+}
+
+
+def delivery(root,name,person=False,horse=False):
     def base(label):return output_folder(label,name)
-    if person:
+    if horse:
+        model,report,movie,dense,page,tracks,regions=map(base,TEAMS[name])
+    elif person:
         archer=name=="chariot_archer"
         model=base("hands_v1303" if archer else "hands_v1298")
         report=base("tally_v1304" if archer else "tally_v1299")
@@ -55,7 +68,7 @@ def delivery(root,name,person=False):
     film=checked(movie,"video.json")
     summary=checked(report,"audit.json")
     body=checked(dense,"dense.json")
-    regions=base("zones_v1304" if person else "gaps_v1288")
+    if not horse:regions=base("zones_v1304" if person else "gaps_v1288")
     zones=checked(regions,"regions.json")
     key=sha(model/"actors.json")
     if zones["source"]!=key or zones["phase"]!=summary["summary"]["after"]["phase"]:
@@ -66,8 +79,9 @@ def delivery(root,name,person=False):
             or sha(src/"result.json")!=rec["source"] or sha(movie/"video.json")!=review["video"]
             or len(film["decoded"])!=10 or max(film["decoded"])>4.):
         raise ValueError("Check lineage or film")
-    detail="person" if person else "wood"
-    if (bool(rec.get("person"))!=person or any(c["kind"]!=detail for c in film["chapters"])
+    detail="horse" if horse else "person" if person else "wood"
+    kind="team" if horse else detail
+    if (bool(rec.get("person"))!=person or bool(rec.get("horse"))!=horse or any(c["kind"]!=kind for c in film["chapters"])
             or summary[detail][1]["mean"]>=summary[detail][0]["mean"]):
         raise ValueError("Check region of interest")
     proof(summary,body,rec,rig)
@@ -75,7 +89,7 @@ def delivery(root,name,person=False):
     for file in files:
         issues=read(model/(file[:-4]+".validation.json"))["issues"]
         if issues["numWarnings"] or issues["numErrors"]:raise ValueError("glTF validation")
-    for file in (files[0],files[1 if person else 2]):
+    for file in (files[1 if horse else 0],files[1 if person else 2]):
         if sha(old/file)!=sha(model/file):raise ValueError("Changed "+file)
     scores=np.load(report/"scores.npz")["values"]
     if scores.shape!=(32,45,2,3) or not np.isfinite(scores).all():raise ValueError("Invalid scores")
@@ -84,6 +98,12 @@ def delivery(root,name,person=False):
                   "contacts.json":src/"result.json","blender.json":dense/"dense.json",
                   "actors.json":model/"actors.json","regions.png":regions/"regions.png",
                   "regions.json":regions/"regions.json","zones.npz":regions/"zones.npz"})
+    if horse:
+        if rig["proof"]["signals"] and rig["proof"]["minimum"]<=.015:
+            raise ValueError("Check clearance at Blender precision")
+        match=checked(tracks,"proof.json")
+        if match["source"]!=key:raise ValueError("Check movement")
+        paths["tracks.json"]=tracks/"proof.json"
     note=(TITLES[name]+"\n\nОткройте assembly.glb или импортируйте вместе "+", ".join(files[:3])+
           ". У объектов общие координаты и общий отсчёт времени.\n"
           "Когда возница скрыт, используйте отдельную модель кузова. На полу в общей сцене есть тень от ног.\n"
@@ -123,14 +143,30 @@ def description(row):
 </section>"""
 
 
-def release(root,person=False):
+def release(root,person=False,horse=False):
     root.mkdir(exist_ok=False,parents=True)
-    rows=[delivery(root,n,person) for n in TITLES]
+    rows=[delivery(root,n,person,horse) for n in TITLES]
     title="Колесницы · Движение фигур" if person else "Колесницы · Рама и кузов"
     isolated="фигура отдельно" if person else "пустой кузов"
-    rider=output_folder("rider_v1260","chariot_archer")
+    history=""
+    if horse:
+        title="Колесницы · Круп и задние ноги"
+        isolated="кони без колесницы"
+        prev=link(output_folder("riders_v1306","review")/"index.html")
+        history=f'<a href="{prev}">Предыдущая правка фигур</a>'
+    rider=output_folder("rider_v1321" if horse else "rider_v1260","chariot_archer")
     record=checked(rider,"video.json")
     if len(record["decoded"])!=15:raise ValueError("Check reference video")
+    feature=""
+    if horse:
+        unit=next(row for row in rows if row["name"]=="chariot_archer")
+        if (record["model"]!=unit["model"] or max(record["decoded"])>4. or
+                record["reference"]!=sha(output_folder("actors_v1191","chariot_archer")/"actors.json")):
+            raise ValueError("Check the registered cavalry comparison")
+        feature=f"""<section><h2>Как изменились круп и задние ноги</h2>
+<p>Первые 21 секунду сравните коня тяжёлого всадника в игре, прежнюю модель, нового коня и готовую сборку.
+Затем слева появится исходная колесница из игры. У всадника 30 фаз за цикл, у колесницы 45.</p>
+<video controls playsinline preload="none" poster="{link(rider/'donor_20.png')}" src="{link(rider/'models.mp4')}"></video></section>"""
     page=f"""<!doctype html>
 <html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{title}</title>
@@ -144,10 +180,11 @@ nav a:hover{{background:#2e506e}}.focus{{background:#184540;color:#8efbe0}}
 video{{display:block;border-radius:12px;width:100%;margin:1em 0;aspect-ratio:16/9}}
 </style></head>
 <body><header><h1>{title}</h1>
-<p>В каждом ролике слева направо идут игровой кадр, прежняя сборка, новая и {isolated}. Внизу один и тот же участок крупнее. В интерактивном просмотре можно отключить коня, кузов или возницу.</p>
+<p>В трёх роликах по отдельным моделям слева направо идут игровой кадр, прежняя сборка, новая и {isolated}. Внизу один и тот же участок крупнее. В интерактивном просмотре можно отключить коня, кузов или возницу.</p>
 <nav><a href="{link(output_folder('horse_v1234','chariot_archer')/'index.html')}">Круп и задние ноги до и после переноса</a>
-<a href="{link(rider/'models.mp4')}">Как использован конь тяжёлого всадника</a></nav>
+<a href="{link(rider/'models.mp4')}">Как использован конь тяжёлого всадника</a>{history}</nav>
 </header>
+{feature}
 {''.join(description(row) for row in rows)}
 <footer><p>Для замеров использованы все 32 ракурса и 45 фаз, по которым подгоняли модель. Силуэт измерен как площадь пересечения масок, делённая на площадь их объединения. Ошибка RGB считается по общим пикселям без внешнего света, по шкале от 0 до 255. Эти оценки не проверяют скрытые поверхности и анатомию.</p></footer></body></html>"""
     (root/"index.html").write_text(page,encoding="utf-8")
@@ -157,7 +194,9 @@ video{{display:block;border-radius:12px;width:100%;margin:1em 0;aspect-ratio:16/
 if __name__=="__main__":
     parser=argparse.ArgumentParser()
     parser.add_argument("dest")
-    parser.add_argument("--person",action="store_true")
+    group=parser.add_mutually_exclusive_group()
+    group.add_argument("--person",action="store_true")
+    group.add_argument("--horse",action="store_true")
     args=parser.parse_args()
     throttle(2)
-    release(output_folder(args.dest,"review"),args.person)
+    release(output_folder(args.dest,"review"),args.person,args.horse)

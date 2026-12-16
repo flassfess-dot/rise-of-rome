@@ -29,12 +29,14 @@ EDIT=("Body","Rail","Upright","Trim","Shaft","Hitch","Brace","Frame","Drawbar","
 
 
 class Wood(Pair):
-    def __init__(self,k,src,seq,pack,f,tag,sk,*,driver=False):
+    def __init__(self,k,src,seq,pack,f,tag,sk,*,driver=False,horse=False):
         self.k=k
         size=274 if driver else 368 if src.name=="scythed_chariot" else 324
+        if horse:size=392 if src.name=='scythed_chariot' else 340
         self.s=size
         basis=np.stack([seq.orbit.basis(i,30) for i in range(32)])
         mask=tag=="Driver" if driver else np.isin(tag,EDIT)
+        if horse:mask=np.char.startswith(tag,'Horse')
         self.mask=mask
         x=pack["base"]
         q=pack["points"]
@@ -59,6 +61,7 @@ class Wood(Pair):
         self.faces=gpu(tri,torch.int32)
         self.edges=gpu(edge_faces(tri),torch.int32)
         focus=[0.,38.,159.] if driver else [0.,-13.,104.]
+        if horse:focus=[0.,-90.,82.]
         center=np.array(seq.orbit.anchor)+(basis@np.array(focus))[:,:2]
         lo=np.rint(center).astype(int)-size//2
         offset=np.array(seq.orbit.anchor)-lo

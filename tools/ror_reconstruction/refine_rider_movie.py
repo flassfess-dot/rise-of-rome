@@ -27,12 +27,29 @@ def reference(donor,seq,d,t):
     return ref
 
 
+def provenance(model,new,previous):
+    visited=set()
+    while model not in visited:
+        visited.add(model)
+        rig=output_folder(new["rig"],model.name)
+        parent=checked(rig,"result.json")
+        if new["source"]!=sha(rig/"result.json"):raise ValueError("Check rig provenance")
+        prior=output_folder(new["previous"],model.name)
+        if parent.get("donor"):
+            if prior!=previous:raise ValueError("Check the pre-transfer comparison")
+            return parent
+        if new.get("original")!=sha(prior/"actors.json"):raise ValueError("Missing import")
+        new=checked(prior,"actors.json")
+        model=prior
+    raise ValueError("Circular model history")
+
+
 def movie(previous,model,dest):
     old=checked(previous,"actors.json")
     new=checked(model,"actors.json")
     before=Stage(output_folder(old["rig"],model.name),previous)
     after=Stage(output_folder(new["rig"],model.name),model)
-    parent=checked(output_folder(new["parent"],model.name),"result.json")
+    parent=provenance(model,new,previous)
     donor=PixelCentre(discover(ASSETS)["heavy_cavalry"])
     seq=after.seq
     if (parent.get("donor") is None or parent["reference"]!=sha(output_folder(parent["donor"],"heavy_cavalry")/"result.json")
@@ -54,6 +71,8 @@ def movie(previous,model,dest):
                 r=np.array([frame.getbbox() for frame in refs])
                 lo=np.minimum(np.minimum(a[:,:,:2].min((0,1)),b[:,:,:2].min((0,1))),r[:,:2].min(0))
                 hi=np.maximum(np.maximum(a[:,:,:2].max((0,1)),b[:,:,:2].max((0,1))),r[:,2:].max(0))
+                lo=np.minimum(lo,close[:2])
+                hi=np.maximum(hi,close[2:])
                 wide=tuple(np.r_[np.floor(lo-8),np.ceil(hi+9)].astype(int))
                 key=f"{kind}_{d:02}.png"
                 book.append(dict(view=d,start=len(book)*3,kind=kind,poster=key,phase=9))
