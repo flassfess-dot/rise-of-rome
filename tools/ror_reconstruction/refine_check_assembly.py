@@ -228,6 +228,62 @@ def check_finish(src,previous,meta,assembly,rig,raw,pack):
         return fitted
 
 
+def check_braces(src,previous,meta,assembly,rig,raw,pack):
+    """Check that the only new motion belongs to two stays between the horse and handrail."""
+    import trimesh
+    from scipy.spatial import cKDTree
+    from refine_coach_paint import field_map
+    from refine_opening_uv import align
+    from refine_stays import apply
+    from rig_gltf import read_mesh,accessor
+    stat=meta["braces"]
+    assert src.name=="chariot_archer" and "Front stays" in assembly["nodes"]
+    assert previous.parent.name==stat["version"] and sha(previous/"walk.glb")==stat["source"]
+    parent=read(previous/"corrective.json")["standing"]
+    for field in ("finish","hitch","trace","fit","station","driver","driver_faces","rigid_structure"):
+        assert parent[field]==meta[field]
+    initial=output_folder(parent["finish"]["joinery"]["version"],src.name)
+    old=Skin.load(previous/"skin.npz")
+    with np.load(previous/"standing.npz") as parts,np.load(previous/"correction.npz") as ref:
+        fitted=check_finish(previous,initial,parent,assembly,old,ref,parts)
+        faces=np.load(previous/"surface.npz")["f"]
+        model=trimesh.Trimesh(ref["base"],faces,process=False)
+        body,skin,shape,actual,tags,info=apply(previous,model,old,ref["shape"],ref["points"],parts["roles"])
+        assert info==stat and np.array_equal(body.vertices,raw["base"])
+        assert np.array_equal(body.faces,np.load(src/"surface.npz")["f"])
+        assert np.array_equal(shape,raw["shape"]) and np.array_equal(ref["weights"],raw["weights"])
+        assert np.array_equal(actual,raw["points"]) and np.array_equal(tags,pack["roles"])
+        assert all(np.array_equal(getattr(rig,k),value) for k,value in vars(skin).items())
+        n=len(model.vertices)
+        for key in ("used","floor","sole","inside"):
+            assert np.array_equal(pack[key][:n],parts[key])
+        assert all(not np.any(pack[key][n:]) for key in ("floor","sole","inside"))
+        assert np.array_equal(parts["index"],pack["index"]) and np.all(tags[n:]=="Brace")
+        assert np.array_equal(pack["used"][n:],parts["used"][-1]+1+np.arange(info["vertices"]))
+        gaps=np.asarray([r["stay_distance_px"] for r in assembly["values"]])
+        assert gaps.shape==(46,4) and 0.<gaps.min()<=gaps.max()<1.
+        assembly.update(stay_min_px=float(gaps.min()),stay_max_px=float(gaps.max()))
+        scale=float(ref["scale"])
+        xyz,_,oldf,uv0,tex0=read_mesh(previous/"walk.glb")
+        xyz1,_,newf,uv1,tex1=read_mesh(src/"walk.glb")
+        tile=meta["tile"]["braces"]
+        assert tile["views"]==32 and tile["phases"]==45 and tile["rays"]>=1000 and tile["texels"]>=600
+        assert {k:v for k,v in meta["tile"].items() if k!="braces"}==parent["tile"]
+        assert len(tex1)-len(tex0)==tile["side"]==128
+        assert np.array_equal(tex0,tex1[:len(tex0),:len(tex0)])
+        err,weld=cKDTree(model.vertices).query(xyz/scale)
+        err1,weld1=cKDTree(body.vertices).query(xyz1/scale)
+        assert err.max()<.0004 and err1.max()<.0004 and np.array_equal(weld1[newf],body.faces)
+        prior=align(model.faces,oldf,weld)
+        assert np.max(abs(uv0[prior]*(len(tex0)-1)-uv1[newf[:len(faces)]]*(len(tex1)-1)))<.001
+        assert np.min(uv1[weld1>=n]*(len(tex1)-1))>=len(tex0)+4.
+        tree,data=read_glb(src/"walk.glb")
+        key=tree["meshes"][0]["primitives"][0]["attributes"]["TEXCOORD_1"]
+        secondary=accessor(tree,data,key)
+        assert np.max(abs(secondary-field_map(src/"walk.glb",body,tags,skin,scale)[-1]))<1.e-6
+        return fitted
+
+
 def check_pbr(scene,data):
     from io import BytesIO
     from PIL import Image
@@ -311,7 +367,9 @@ def check(name,version,output,compare=None):
             assert all(fit[key]==stats[key] for key in ("source","hash","evidence","before","after"))
             original=output_folder(stats.get("reference_version","coach_v627"),name)
             assert verified(original) and stats["hash"]==sha(fit_dir/"fit.npz") and stats["source"]==sha(original/"walk.glb")
-            if "finish" in meta:
+            if "braces" in meta:
+                calibrated=check_braces(src,previous,meta,assembly,rig,raw,pack)
+            elif "finish" in meta:
                 calibrated=check_finish(src,previous,meta,assembly,rig,raw,pack)
             elif "stance" in meta:
                 calibrated=check_crew(src,previous,meta,assembly,rig,raw,pack)

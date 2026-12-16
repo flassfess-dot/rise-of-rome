@@ -68,12 +68,12 @@ def panels(lib,seq,previous,after,roles,d,p,labels=None,name='chariot_archer'):
         return Image.fromarray(im).crop((0,47,440,393))
     if labels is not None:
         full=detail(d*11.25,7,[-4,17 if name=="chariot_archer" else 45,140],1.62,actor)
-        base=np.isin(labels,["Body","Rail","Deck","Frame","Hitch","Upright","Trim"])
+        base=np.isin(labels,["Body","Rail","Deck","Frame","Hitch","Upright","Trim","Brace"])
         cart=detail(260+.40*((d*11.25+180)%360-180),33,[0,pivot[1]+6,79],2.20,base[f[:,0]])
         # Move the actual parts apart along Z only in the explanatory view.
         xyz=xyz.copy()
         xyz[labels=="Body",2]+=41.
-        xyz[np.isin(labels,["Rail","Upright","Trim"]),2]+=48.
+        xyz[np.isin(labels,["Rail","Upright","Trim","Brace"]),2]+=48.
         xyz[np.isin(labels,["Frame","Hitch"]),2]-=36.
         xyz[labels=="Deck",2]+=3.
         separated=detail(306+.27*((d*11.25+180)%360-180),19,[0,pivot[1]+5,89],1.72,base[f[:,0]])

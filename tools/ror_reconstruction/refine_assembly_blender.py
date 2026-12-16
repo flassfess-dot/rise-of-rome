@@ -30,7 +30,9 @@ def check(src,dest,ms):
         inside=pack["inside"]
         sole=pack["sole"]
         floor=pack["floor"]
-    hitch=json.loads((src/"standing.json").read_bytes()).get("hitch")
+    standing=json.loads((src/"standing.json").read_bytes())
+    hitch=standing.get("hitch")
+    braces=standing.get("braces")
     labels=np.load(dest/"groups.npz")["group"]
     nearest=KDTree(len(v))
     for i,pt in enumerate(v):nearest.insert(pt,i)
@@ -61,7 +63,7 @@ def check(src,dest,ms):
     front={"chariot_archer":31.,"chariot":50.,"scythed_chariot":52.}[src.name]
     belly=inside&(v[:,2]/scale>=116.)&(v[:,2]/scale<=145.)&(v[:,1]/scale<front)
     cabin=[f for f,part in zip(faces,parts) if part["name"] in ("Wooden frame","Painted box",
-               "Wooden floor","Handrail","Trim","Supports","Chariot and horse")]
+               "Wooden floor","Handrail","Trim","Supports","Front stays","Chariot and horse")]
     cabin=np.vstack(cabin)
     floor_tris=merged[floor[welded].all(axis=1)]
     soles=np.flatnonzero(sole[lookup])
@@ -79,6 +81,13 @@ def check(src,dest,ms):
         hitch_faces=faces[names.index(hitch["target"])]
         if (caps.shape!=(1 if src.name=="scythed_chariot" else 2,13)
                 or np.any(labels[caps]!=names.index("Hitch"))):raise ValueError("Invalid hitch sockets")
+    if braces:
+        names=[part["name"] for part in parts]
+        sockets=np.asarray(braces["caps"],dtype=int)
+        if (sockets.shape!=(2,2,13) or np.any(labels[sockets]!=names.index("Front stays"))
+                or len(np.unique(sockets))!=sockets.size):
+            raise ValueError("Check stay ends")
+        seat_faces=[faces[names.index(key)] for key in ("Horse","Handrail")]
     for i in range(len(poses)+1):
         set_time(scene,i*ms)
         pts=np.vstack([coordinates(o.evaluated_get(graph)) for o in objects])
@@ -106,6 +115,14 @@ def check(src,dest,ms):
             clearance=[min(tree.find_nearest(p[q])[3] for q in side)/scale for side in caps]
             if not 0.<min(clearance)<=max(clearance)<1.:raise ValueError(f"Open hitch at {i}: {clearance}")
             output[-1]["tip_distance_px"]=clearance
+        if braces:
+            ends=[]
+            for j,tri in enumerate(seat_faces):
+                tree=BVHTree.FromPolygons(pts,tri,all_triangles=True)
+                for side in sockets[:,j]:
+                    ends.append(min(tree.find_nearest(p[q])[3] for q in side)/scale)
+            if not 0.<min(ends)<=max(ends)<1.:raise ValueError(f"Loose stay at {i}: {ends}")
+            output[-1]["stay_distance_px"]=ends
     if any(s["crossings"] or not 1.94<s["gap_min_mm"]<=s["gap_max_mm"]<2.02 for s in output):
         raise ValueError(f"Assembly motion {output[:2]}")
     report=dict(joints=len(arm.data.bones),nodes=list(meshes),frames=len(poses),values=output,

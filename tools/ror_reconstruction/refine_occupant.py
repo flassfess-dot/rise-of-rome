@@ -28,7 +28,8 @@ from refine_impact import sweep
 from refine_cabin_color import paint_interior,separate_colours
 
 
-def run(unit,parent,version,coach=False,fit=None,harness=None,trace=None,finish=None,local=None,stance=None,joinery=None):
+def run(unit,parent,version,coach=False,fit=None,harness=None,trace=None,finish=None,local=None,stance=None,joinery=None,braces=None):
+    if braces and not joinery:raise ValueError("Check fitted shafts and handrail first")
     if joinery and (unit.name!="chariot_archer" or not stance or not local):raise ValueError("Fit the archer first")
     crew=bool(stance and unit.name in ("chariot","scythed_chariot"))
     if crew and (not harness or trace):raise ValueError("Check high-sided chassis")
@@ -180,6 +181,14 @@ def run(unit,parent,version,coach=False,fit=None,harness=None,trace=None,finish=
             reference_cart=body
             body,points,coachwork["joinery"]=apply_joinery(
                 output_folder(joinery,name),body,rig,adjusted,points,tags)
+        if braces:
+            from refine_stays import apply as apply_stays
+            reference_cart=body
+            body,rig,adjusted,points,tags,stays=apply_stays(
+                output_folder(braces,name),body,rig,adjusted,points,tags)
+            n=stays["vertices"]
+            inside,sole,floor,fixed_parts=(np.pad(a,(0,n)) for a in (inside,sole,floor,fixed_parts))
+            used=np.r_[used,np.arange(n)+used[-1]+1]
         checked,poses,bounds=guard(body,rig,adjusted,tick,gradual=True)
         if not np.array_equal(checked,adjusted) or np.max(abs(poses-points))>.001:
             raise ValueError("Chassis changed the original animation")
@@ -204,6 +213,7 @@ def run(unit,parent,version,coach=False,fit=None,harness=None,trace=None,finish=
     if crew:info["stance"]=posture
     if trace:info["trace"]=stroke
     if finish:info["finish"]=coachwork
+    if braces:info["braces"]=stays
     save(dest/"standing.json",info)
     save(dest/"bounds.json",bounds)
     np.savez(dest/"standing.npz",index=index,used=used,inside=inside,sole=sole,floor=floor,removed_fixed=removed,**(dict(roles=tags) if coach else {}))
@@ -214,7 +224,12 @@ def run(unit,parent,version,coach=False,fit=None,harness=None,trace=None,finish=
     from refine_opening_uv import write
     torch.cuda.empty_cache()
     base=dest/"unpainted.glb"
-    if joinery:
+    if braces:
+        from refine_stays import export
+        tex,tile,settings,mapping=export(output_folder(braces,name),seq,base,reference_cart,
+                                         body,rig,adjusted,tags,scale)
+        tick(("front stays",tile["braces"]))
+    elif joinery:
         from refine_joinery import export
         tex,tile,settings,mapping=export(output_folder(joinery,name),base,reference_cart,
                                          body,rig,adjusted,tags,scale)
@@ -292,6 +307,7 @@ if __name__=="__main__":
     parser.add_argument("--local",help="Refine the complete shell with the frame-wise objective")
     parser.add_argument("--stance",help="Reference with a verified shell and a stationary lower body")
     parser.add_argument("--joinery",help="Reprofile shafts, braces, timbers and trim on a checked standing cart")
+    parser.add_argument("--braces",help="Fit both articulated front stays to the checked joinery")
     args=parser.parse_args()
     version,name=args.case.split("/")
     device=os.environ.get("CUDA_VISIBLE_DEVICES")
@@ -299,4 +315,4 @@ if __name__=="__main__":
     if device is None:os.environ.pop("CUDA_VISIBLE_DEVICES",None)
     else:os.environ["CUDA_VISIBLE_DEVICES"]=device
     torch.set_num_threads(1)
-    run(discover(ASSETS)[name],version,args.version,args.coach,args.fit,args.harness,args.trace,args.finish,args.local,args.stance,args.joinery)
+    run(discover(ASSETS)[name],version,args.version,args.coach,args.fit,args.harness,args.trace,args.finish,args.local,args.stance,args.joinery,args.braces)

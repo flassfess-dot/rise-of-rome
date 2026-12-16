@@ -44,7 +44,9 @@ def field(seq,track,d):
     return images
 
 
-def overview(version,out,archer=None,painted=False):
+def overview(version,out,archer=None,painted=False,reuse=None):
+    if reuse and (not painted or not archer or reuse==out):
+        raise ValueError("Reuse needs a separate earlier painted edition and an explicit archer")
     base=output_folder(out,"chariot").parent
     target=base/"overview.mp4"
     if target.exists():raise FileExistsError(target)
@@ -58,7 +60,8 @@ def overview(version,out,archer=None,painted=False):
         path=src/"walk.glb"
         if painted:
             from refine_cart_palette_review import load_item
-            seq,track,atlas,_,info,_=load_item(base/name,units[name])
+            folder=output_folder(reuse,name) if reuse and name!="chariot_archer" else base/name
+            seq,track,atlas,_,info,_=load_item(folder,units[name])
             if info["rig"]!=src.parent.name or info["geometry"]!=sha(path):
                 raise ValueError("Wrong pose for the updated atlas")
             track=(*track[:3],atlas,track[4])
@@ -115,7 +118,8 @@ def overview(version,out,archer=None,painted=False):
             or info["height"]!=1080 or info["avg_frame_rate"]!="30/1"):raise ValueError(info)
     pending.replace(target)
     save(base/"overview.json",dict(files={key:sha(base/key) for key in ["overview.mp4","overview.png"]},
-                                   sources=source,views=VIEWS,period=45,stream=info))
+                                   sources=source,views=VIEWS,period=45,stream=info,
+                                   **(dict(reuse=reuse) if reuse else {})))
     print(target,flush=True)
 
 
@@ -125,6 +129,7 @@ if __name__=="__main__":
     parser.add_argument("output")
     parser.add_argument("--archer",help="Optional alternate checked version of chariot_archer")
     parser.add_argument("--painted",action="store_true",help="Render the colour atlas from the checked final assemblies")
+    parser.add_argument("--reuse",help="Read only the two unchanged carts from this earlier painted edition")
     args=parser.parse_args()
     throttle(2)
-    overview(args.version,args.output,args.archer,args.painted)
+    overview(args.version,args.output,args.archer,args.painted,args.reuse)

@@ -40,7 +40,7 @@ def coach_parts(roles,labels):
     if np.any(roles[group>3]) or not np.array_equal(roles[group<=3],group[group<=3]):
         raise ValueError("Remapping a person or a wheel")
     titles={"Body":"Painted box","Deck":"Wooden floor","Frame":"Wooden frame","Wheel.L":"Wheel.L rim",
-            "Wheel.R":"Wheel.R rim","Rail":"Handrail","Trim":"Trim","Upright":"Supports"}
+            "Wheel.R":"Wheel.R rim","Rail":"Handrail","Trim":"Trim","Upright":"Supports","Brace":"Front stays"}
     return group,[titles.get(k,str(k)) for k in parts]
 
 
