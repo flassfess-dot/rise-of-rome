@@ -20,7 +20,7 @@ def reproject(src,seq,base,original):
     start=original-meta["side"]-meta["trace_side"]
     rays,raw=samples(seq,30,base,rows=seq.period,cap=seq.period*32*seq.orbit.canvas_size**2)
     span=len(raw)-start
-    # Exclude old surfaces, the person and the narrow line from the fit.
+    # Exclude old surfaces and the line, retaining samples for the exposed interior from the fit.
     pos=rays[:,:2]*(len(raw)-1)
     keep=((pos>=start).all(1)&(pos<start+meta["side"]).all(1))|(pos>=original).all(1)
     view=rays[keep].clone()
@@ -172,15 +172,20 @@ def paint(frame,original,start,obs,support):
     return tex,uv
 
 
-def finish_atlas(source,seq,base,parent,body,skin,shape,tags,scale):
+def finish_atlas(source,seq,base,parent,body,skin,shape,tags,scale,stance=None,sole=None):
     from refine_opening_uv import write
     original=write(source/"walk.glb",base,parent,body,skin,shape,np.arange(len(body.vertices)),
                    np.arange(len(parent.faces)),scale,extent=256)
     start,obs,support,stats=reproject(source,seq,base,original)
     fields=field_map(base,body,tags,skin,scale)
-    tex,uv=paint(fields,original,start,obs,support)
     meta=json.loads((source/"corrective.json").read_bytes())
     tile=meta["standing"]["tile"]
+    if stance:
+        from refine_stance_paint import finish_stance
+        tex,stats["stance"]=finish_stance(base,stance,body,tags,scale,start,tile["side"],obs,support,sole)
+        uv=fields[-1]
+    else:
+        tex,uv=paint(fields,original,start,obs,support)
     tile["finish"]=dict(stats,side=len(tex)-original,
         material="Estimated warm metallic spokes and neutral rim",second_uv=int((uv[:,1]<.5).sum()))
     return tex,tile,meta["texture"],uv

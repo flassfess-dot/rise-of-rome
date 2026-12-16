@@ -28,7 +28,8 @@ from refine_impact import sweep
 from refine_cabin_color import paint_interior,separate_colours
 
 
-def run(unit,parent,version,coach=False,fit=None,harness=None,trace=None,finish=None,local=None):
+def run(unit,parent,version,coach=False,fit=None,harness=None,trace=None,finish=None,local=None,stance=None):
+    if stance and not local:raise ValueError("Build the fitted compartment first")
     if local and not finish:raise ValueError("Build the raised shell first")
     if finish and not trace:raise ValueError("Build the complete standing archer before refining the body")
     if trace and not harness:raise ValueError("Build the checked hitch before adding fine details")
@@ -159,6 +160,10 @@ def run(unit,parent,version,coach=False,fit=None,harness=None,trace=None,finish=
         inside,sole,floor=(np.pad(a,(0,n)) for a in (inside,sole,floor))
         used=np.r_[used,np.arange(n)+used[-1]+1]
         fixed_parts=np.isin(tags,["Deck","Frame","Rail","Body","Upright","Trim"])
+        if stance:
+            from refine_stance import apply as apply_stance
+            body,points,coachwork["stance"]=apply_stance(
+                output_folder(stance,name),body,rig,adjusted,points,tags,sole,j,scale)
         checked,poses,bounds=guard(body,rig,adjusted,tick,gradual=True)
         if not np.array_equal(checked,adjusted) or np.max(abs(poses-points))>.001:
             raise ValueError("Chassis changed the original animation")
@@ -195,7 +200,8 @@ def run(unit,parent,version,coach=False,fit=None,harness=None,trace=None,finish=
     if finish:
         from refine_coach_paint import finish_atlas
         tex,tile,settings,mapping=finish_atlas(output_folder(finish,name),seq,base,before,
-                                                body,rig,adjusted,tags,scale)
+                                                body,rig,adjusted,tags,scale,
+                                                output_folder(stance,name) if stance else None,sole)
         tick(("registered finish",tile["finish"]))
     elif trace:
         from refine_trace_mesh import export
@@ -258,6 +264,7 @@ if __name__=="__main__":
     parser.add_argument("--trace",help="Measured narrow detail on the checked figure")
     parser.add_argument("--finish",help="Checked standing figure with unchanged animation and hitch")
     parser.add_argument("--local",help="Refine the complete shell with the frame-wise objective")
+    parser.add_argument("--stance",help="Reference with a verified shell and a stationary lower body")
     args=parser.parse_args()
     version,name=args.case.split("/")
     device=os.environ.get("CUDA_VISIBLE_DEVICES")
@@ -265,4 +272,4 @@ if __name__=="__main__":
     if device is None:os.environ.pop("CUDA_VISIBLE_DEVICES",None)
     else:os.environ["CUDA_VISIBLE_DEVICES"]=device
     torch.set_num_threads(1)
-    run(discover(ASSETS)[name],version,args.version,args.coach,args.fit,args.harness,args.trace,args.finish,args.local)
+    run(discover(ASSETS)[name],version,args.version,args.coach,args.fit,args.harness,args.trace,args.finish,args.local,args.stance)

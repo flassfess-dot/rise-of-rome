@@ -84,6 +84,10 @@ def check_finish(src,previous,meta,assembly,rig,raw,pack):
     from refine_coach_paint import field_map
     from rig_gltf import read_mesh,accessor
     stat=meta["finish"]
+    if "stance" in stat:
+        assert "local" in stat
+        reference=output_folder(stat["stance"]["version"],src.name)
+        assert reference!=src and verified(reference) and sha(reference/"walk.glb")==stat["stance"]["source"]
     assert stat["version"]==previous.parent.name and stat["source"]==sha(previous/"walk.glb")
     old=Skin.load(previous/"skin.npz")
     traced=output_folder(meta["trace"]["version"],src.name)
@@ -110,7 +114,19 @@ def check_finish(src,previous,meta,assembly,rig,raw,pack):
             assert np.min(scores-read_scores(previous))>0.
             assert np.min((scores-initial).mean(1))>0. and scores.min()>initial.min()
             with np.load(folder/"fit.npz") as fit_values:
-                assert np.max(abs(fit_values["estimated"]-scores))<.001
+                predicted=read_scores(reference) if "stance" in stat else scores
+                assert np.max(abs(fit_values["estimated"]-predicted))<.001
+        if "stance" in stat:
+            from refine_stance import apply
+            before_stance=body
+            body,actual,replay=apply(reference,body,skin,shape,actual,tags,pack["sole"],meta["station"],float(ref["scale"]))
+            assert replay==stat["stance"]
+            leg=np.any(body.vertices!=before_stance.vertices,axis=1)
+            assert np.all(tags[leg]=="Driver") and np.all(leg[pack["sole"]])
+            assert not np.array_equal(before_stance.vertices[pack["sole"]],raw["base"][pack["sole"]])
+            assert np.array_equal(before_stance.vertices[pack["sole"],2],raw["base"][pack["sole"],2])
+            assert scores.mean()>predicted.mean() and scores.min()>=predicted.min()
+            assert read(src/"report.json")["after"]["rgb_mae"]<read(reference/"report.json")["after"]["rgb_mae"]
         assert np.array_equal(body.vertices,raw["base"]) and np.array_equal(body.faces,np.load(src/"surface.npz")["f"])
         assert body.body_count==model.body_count+stat["beams"] and stat["beams"]==4
         assert np.array_equal(pack["roles"],tags) and np.array_equal(pack["index"],parts["index"])
@@ -121,7 +137,8 @@ def check_finish(src,previous,meta,assembly,rig,raw,pack):
         assert all(np.array_equal(getattr(rig,key),v) for key,v in vars(skin).items())
         changed=np.flatnonzero(np.any(body.vertices[:len(base)]!=base,axis=1))
         assert set(tags[original_change])=={"Body","Rail","Trim"} and len(original_change)==stat["changed"]
-        assert set(tags[changed])<={"Body","Rail","Trim","Frame","Upright"}
+        rigid_change=np.setdiff1d(changed,np.flatnonzero(leg)) if "stance" in stat else changed
+        assert set(tags[rigid_change])<={"Body","Rail","Trim","Frame","Upright"}
         assert stat["added_faces"]==len(body.faces)-len(faces)>0 and stat["vertices"]==len(tags)-len(base)>0
         assert np.all(tags[len(base):]=="Frame")
         keep=np.setdiff1d(np.arange(len(base)),changed)
@@ -134,6 +151,15 @@ def check_finish(src,previous,meta,assembly,rig,raw,pack):
         tex,mask,use,*rest=field_map(path,body,tags,skin,float(ref["scale"]))
         assert len(tex)-len(before)==t["side"]==256
         protect=(mask&~use)[:len(before),:len(before)]
+        if "stance" in stat:
+            from refine_stance_paint import coordinates,limits,audit_texture
+            side=meta["tile"]["side"]
+            start=len(before)-side-meta["tile"]["trace_side"]
+            grids=coordinates(path,body,tags,float(ref["scale"]),start,side)
+            painted,allowed=limits(path,reference,grids,start)
+            assert audit_texture(tex,painted,allowed,grids,start)==t["stance"]
+            assert np.array_equal(painted[:len(before),:len(before)][protect],before[protect])
+            protect&=~allowed[:len(before),:len(before)]
         assert protect.any() and np.array_equal(tex[:len(before),:len(before)][protect],before[protect])
         assert np.array_equal(before[-128:,-128:],tex[len(before)-128:len(before),len(before)-128:len(before)])
         tree,data=read_glb(path)
@@ -244,7 +270,15 @@ def check(name,version,output,compare=None):
                 assert len(selected)==fit["vertices"] and np.array_equal(np.where(tags=="Hitch","Frame",tags)[selected],fitted["labels"])
                 assert np.array_equal(fitted["reference"],ref["base"][selected])
                 assert np.array_equal(fitted["reference"]+fitted["delta"],calibrated[selected])
-                keep=np.isin(tags,["Deck","Wheel.R","Wheel.L"])|pack["sole"]
+                keep=np.isin(tags,["Deck","Wheel.R","Wheel.L"])
+                if "stance" in meta.get("finish",{}):
+                    old_pose=output_folder(meta["finish"]["stance"]["version"],name)
+                    feet=np.flatnonzero(pack["sole"])
+                    with np.load(old_pose/"correction.npz") as original_pose:
+                        assert np.array_equal(ref["base"][feet],original_pose["base"][feet])
+                        assert np.max(np.abs(original_pose["points"][:,feet]-ref["points"][:,feet]))<.001
+                        assert np.max(np.abs(raw["points"][:,feet,2]-ref["points"][:,feet,2]))<.001
+                else:keep|=pack["sole"]
                 keep=np.flatnonzero(keep)
                 assert np.array_equal(ref["base"][keep],raw["base"][keep])
                 assert np.max(np.abs(raw["points"][:,keep]-ref["points"][:,keep]))<.001

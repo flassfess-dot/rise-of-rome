@@ -253,6 +253,20 @@ def gallery(out):
             if sha(directory/file)!=digest:raise ValueError(f"{file} changed")
         label="Рама, кузов и колёса" if shell else "Тетива в движении"
         overview+=f'<a href="detail.mp4">{label}</a>'
+    if (directory/"stance.json").is_file():
+        pose=json.loads((directory/"stance.json").read_bytes())
+        proof=json.loads((directory/"chariot_archer"/"verified.json").read_bytes())
+        reference=proof["structure"]["finish"]["stance"]["source"]
+        if (pose["sources"]!=[reference,proof["motion"]["glb"]] or pose["period"]!=45
+                or pose["views"]!=[24,25,26,27,28,21,22,23] or pose["frames"]!=720
+                or set(pose["files"])!={"stance.mp4","stance.png","stance.csv"}):
+            raise ValueError("Check stance video")
+        for file,digest in pose["files"].items():
+            if sha(directory/file)!=digest:raise ValueError(f"{file} changed")
+        means=np.asarray(pose["values"],float)
+        if means.shape!=(8,2) or not np.allclose(means.mean(0),pose["means"]):
+            raise ValueError("Check stance measurements")
+        overview+='<a href="stance.mp4">Возница крупным планом</a>'
     if (directory/"wheels.json").is_file():
         wheels=json.loads((directory/"wheels.json").read_bytes())
         proof=json.loads((directory/"chariot_archer"/"verified.json").read_bytes())
