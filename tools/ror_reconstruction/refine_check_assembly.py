@@ -43,6 +43,44 @@ def check_hitch(source,meta,assembly,rig,raw,tags):
         return base
 
 
+def check_crew(src,previous,meta,assembly,rig,raw,pack):
+    """Replay the verified hitch, then the stance, and audit the complete texture delta."""
+    import trimesh
+    from refine_stance import apply
+    from refine_stance_paint import coordinates,limits,audit_texture
+    from rig_gltf import read_mesh
+    reference=meta["stance"]
+    assert src.name in ("chariot","scythed_chariot")
+    assert previous.parent.name==reference["version"] and sha(previous/"walk.glb")==reference["source"]
+    base=output_folder(meta["hitch"]["version"],src.name)
+    old=Skin.load(previous/"skin.npz")
+    with np.load(previous/"standing.npz") as parts,np.load(previous/"correction.npz") as ref:
+        fitted=check_hitch(base,meta,assembly,old,ref,parts["roles"])
+        for key in ["roles","used","index","floor","sole","inside","removed_fixed"]:
+            assert np.array_equal(parts[key],pack[key])
+        assert all(np.array_equal(getattr(rig,k),value) for k,value in vars(old).items())
+        faces=np.load(previous/"surface.npz")["f"]
+        model=trimesh.Trimesh(ref["base"],faces,process=False)
+        scale=float(ref["scale"])
+        body,points,info=apply(previous,model,old,ref["shape"],ref["points"],parts["roles"],
+                               parts["sole"],meta["station"],scale)
+        assert info==reference
+        assert np.array_equal(body.vertices,raw["base"]) and np.array_equal(faces,np.load(src/"surface.npz")["f"])
+        assert np.array_equal(points,raw["points"]) and np.array_equal(raw["weights"],ref["weights"])
+        assert np.array_equal(ref["shape"],raw["shape"])
+        tile=meta["tile"]
+        assert tile["stance"]["source"]==reference["source"] and tile["stance"]["rays"]>0
+        path=src/"walk.glb"
+        painted=read_mesh(path)[-1]
+        start=len(painted)-tile["side"]
+        grids=coordinates(path,body,pack["roles"],scale,start,tile["side"],high=True)
+        before,allowed=limits(path,previous,grids,start)
+        audit=audit_texture(painted,before,allowed,grids,start)
+        assert all(tile["stance"][key]==val for key,val in audit.items())
+        assert read(src/"report.json")["after"]["rgb_mae"]<read(previous/"report.json")["after"]["rgb_mae"]
+        return fitted
+
+
 def check_trace(src,previous,meta,assembly,rig,raw,pack):
     import trimesh
     from refine_trace_mesh import trace_record,reconstruct
@@ -255,6 +293,8 @@ def check(name,version,output,compare=None):
             assert verified(original) and stats["hash"]==sha(fit_dir/"fit.npz") and stats["source"]==sha(original/"walk.glb")
             if "finish" in meta:
                 calibrated=check_finish(src,previous,meta,assembly,rig,raw,pack)
+            elif "stance" in meta:
+                calibrated=check_crew(src,previous,meta,assembly,rig,raw,pack)
             elif "trace" in meta:
                 calibrated=check_trace(src,previous,meta,assembly,rig,raw,pack)
             elif "hitch" in meta:
@@ -271,8 +311,9 @@ def check(name,version,output,compare=None):
                 assert np.array_equal(fitted["reference"],ref["base"][selected])
                 assert np.array_equal(fitted["reference"]+fitted["delta"],calibrated[selected])
                 keep=np.isin(tags,["Deck","Wheel.R","Wheel.L"])
-                if "stance" in meta.get("finish",{}):
-                    old_pose=output_folder(meta["finish"]["stance"]["version"],name)
+                stance=meta.get("stance",meta.get("finish",{}).get("stance"))
+                if stance:
+                    old_pose=output_folder(stance["version"],name)
                     feet=np.flatnonzero(pack["sole"])
                     with np.load(old_pose/"correction.npz") as original_pose:
                         assert np.array_equal(ref["base"][feet],original_pose["base"][feet])

@@ -1,5 +1,6 @@
 """A change in stance must preserve the rest of the carriage, the rig and UV neighbours."""
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 import trimesh
@@ -7,6 +8,8 @@ import trimesh
 from refine_stance import stance,bootprints,validate_stance
 from refine_stance_paint import margins,audit_texture,occlusion,pick_samples
 from refine_stance_review import errors
+from refine_crew import crew
+from refine_opening_uv import charts
 
 
 class StanceTests(unittest.TestCase):
@@ -64,6 +67,57 @@ class StanceTests(unittest.TestCase):
         images[0,:,:,3]=0
         with self.assertRaisesRegex(ValueError,"registered crop"):
             errors(images)
+
+    def high_stance(self,team):
+        a=np.arange(20)*np.pi/10.
+        z=52.98 if team else 53.58
+        rings=[]
+        for x,y in [(-13.8,82.2 if team else 78.2),(7.8,56.2 if team else 48.2)]:
+            for h in np.linspace(z,90.,12):
+                rings.append(np.column_stack([x+5.25*np.cos(a),y+10.7*np.sin(a),np.full(20,h)]))
+        v=np.vstack([*rings,[3.,48.,114.],[1.,59.,92.],[5.,53.,z-.18]])
+        return v,np.array(["Driver"]*481+["Body","Deck"])
+
+    def test_high_bodies_have_their_own_support_and_gap(self):
+        for name,team in [("chariot",False),("scythed_chariot",True)]:
+            v,tags=self.high_stance(team)
+            sole=v[:,2]==v[0,2]
+            w=crew(v,tags,name)
+            near,far=bootprints(w,sole)
+            self.assertEqual(len(far),20)
+            np.testing.assert_array_equal(w[-3:],v[-3:])
+            np.testing.assert_allclose(w[sole,2]-v[-1,2],.18)
+            np.testing.assert_allclose(near.mean(0)[:2],[-16.,87. if team else 86.])
+            np.testing.assert_allclose(far.mean(0)[:2],[2.65,53.3 if team else 52.])
+            self.assertLess(float(np.cov(far[:,0],far[:,1])[0,1]),0.)
+            self.assertGreater(float(np.cov(near[:,0],near[:,1])[0,1]),0.)
+
+    def test_high_bodies_reject_wrong_unit_or_incomplete_ring(self):
+        v,tags=self.high_stance(False)
+        with self.assertRaisesRegex(ValueError,"high-sided"):
+            crew(v,tags,"chariot_archer")
+        with self.assertRaisesRegex(ValueError,"boot sections"):
+            crew(v[1:],tags[1:],"chariot")
+
+    def test_reuse_uv_only_when_topology_is_unchanged(self):
+        body=trimesh.creation.box()
+        mapping=body.faces.flatten()
+        coords=body.vertices[mapping]
+        faces=np.arange(len(mapping)).reshape(-1,3)
+        uv=np.arange(len(coords)*2).reshape(-1,2)/100.
+        rgb=np.zeros((8,8,3),np.uint8)
+        used,indices=np.arange(len(body.vertices)),np.arange(len(body.faces))
+        with patch("refine_opening_uv.read_mesh",return_value=(coords,None,faces,uv,rgb)):
+            trial=body.copy()
+            trial.vertices=body.vertices+1.
+            result=charts(body,trial,used,indices,1.,None,0)
+            for x,y in zip(result,[mapping,faces,uv,rgb],strict=True):
+                np.testing.assert_array_equal(x,y)
+            with self.assertRaisesRegex(ValueError,"identical topology"):
+                charts(body,trial,used[::-1],indices,1.,None,0)
+            trial.faces=body.faces[::-1]
+            with self.assertRaisesRegex(ValueError,"identical topology"):
+                charts(body,trial,used,indices,1.,None,0)
 
     def test_padding_cannot_overwrite_neighbour(self):
         mask=np.zeros((20,20),bool)

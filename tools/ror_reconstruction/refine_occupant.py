@@ -29,7 +29,9 @@ from refine_cabin_color import paint_interior,separate_colours
 
 
 def run(unit,parent,version,coach=False,fit=None,harness=None,trace=None,finish=None,local=None,stance=None):
-    if stance and not local:raise ValueError("Build the fitted compartment first")
+    crew=bool(stance and unit.name in ("chariot","scythed_chariot"))
+    if crew and (not harness or trace):raise ValueError("Check high-sided chassis")
+    if stance and not (crew or local):raise ValueError("Build the fitted compartment first")
     if local and not finish:raise ValueError("Build the raised shell first")
     if finish and not trace:raise ValueError("Build the complete standing archer before refining the body")
     if trace and not harness:raise ValueError("Build the checked hitch before adding fine details")
@@ -132,6 +134,14 @@ def run(unit,parent,version,coach=False,fit=None,harness=None,trace=None,finish=
         body,rig,points,tags,junction=upgrade(output_folder(harness,name),body,rig,adjusted,points,tags,k,scale)
         fixed_parts=np.isin(tags,["Deck","Frame","Rail","Body","Upright","Trim"])
         tick(("hitch",junction))
+    if crew:
+        from refine_stance import apply as apply_stance
+        reference_body=body
+        body,points,posture=apply_stance(output_folder(stance,name),body,rig,adjusted,points,tags,sole,j,scale)
+        checked,poses,bounds=guard(body,rig,adjusted,tick,gradual=True)
+        if not np.array_equal(checked,adjusted) or np.max(abs(poses-points))>.001:
+            raise ValueError("Unexpected change to the inherited animation")
+        tick(("posture",posture))
     if trace:
         from refine_trace_mesh import attach
         reference_body=body
@@ -185,6 +195,7 @@ def run(unit,parent,version,coach=False,fit=None,harness=None,trace=None,finish=
         info["rigid_structure"]=int(fixed_parts.sum())
     if fit is not None:info["fit"]=calibration
     if harness:info["hitch"]=junction
+    if crew:info["stance"]=posture
     if trace:info["trace"]=stroke
     if finish:info["finish"]=coachwork
     save(dest/"standing.json",info)
@@ -203,6 +214,11 @@ def run(unit,parent,version,coach=False,fit=None,harness=None,trace=None,finish=
                                                 body,rig,adjusted,tags,scale,
                                                 output_folder(stance,name) if stance else None,sole)
         tick(("registered finish",tile["finish"]))
+    elif crew:
+        from refine_crew import export_crew
+        tex,tile,settings=export_crew(output_folder(stance,name),seq,base,reference_body,
+                                      body,rig,adjusted,tags,scale,sole)
+        tick(("footwear",tile["stance"]))
     elif trace:
         from refine_trace_mesh import export
         tex,tile,settings=export(output_folder(stroke["version"],name),stroke,base,reference_body,

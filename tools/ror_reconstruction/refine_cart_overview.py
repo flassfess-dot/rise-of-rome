@@ -44,7 +44,7 @@ def field(seq,track,d):
     return images
 
 
-def overview(version,out,archer=None):
+def overview(version,out,archer=None,painted=False):
     base=output_folder(out,"chariot").parent
     target=base/"overview.mp4"
     if target.exists():raise FileExistsError(target)
@@ -56,12 +56,20 @@ def overview(version,out,archer=None):
         src=output_folder(archer if name=="chariot_archer" and archer else version,name)
         if not verified(src):raise ValueError(name)
         path=src/"walk.glb"
-        parts=json.loads((base/name/"parts.json").read_bytes())
-        if parts["source"]!=sha(path) or parts["output"]!=sha(base/name/"assembly.glb"):
-            raise ValueError("Check assembly")
-        source[name]=[parts["source"],parts["output"]]
-        seq=PixelCentre(units[name])
-        track=playback(path)
+        if painted:
+            from refine_cart_palette_review import load_item
+            seq,track,atlas,_,info,_=load_item(base/name,units[name])
+            if info["rig"]!=src.parent.name or info["geometry"]!=sha(path):
+                raise ValueError("Wrong pose for the updated atlas")
+            track=(*track[:3],atlas,track[4])
+            source[name]=[info["geometry"],info["files"]["assembly.glb"]]
+        else:
+            parts=json.loads((base/name/"parts.json").read_bytes())
+            if parts["source"]!=sha(path) or parts["output"]!=sha(base/name/"assembly.glb"):
+                raise ValueError("Check assembly")
+            source[name]=[parts["source"],parts["output"]]
+            seq=PixelCentre(units[name])
+            track=playback(path)
         score=np.asarray(json.loads((src/"scores.json").read_bytes())["values"])[:,:,1,0]
         if seq.period!=45 or len(track[0])!=45 or score.shape!=(32,45):raise ValueError("Check period")
         data.append((seq,track,score))
@@ -116,6 +124,7 @@ if __name__=="__main__":
     parser.add_argument("version")
     parser.add_argument("output")
     parser.add_argument("--archer",help="Optional alternate checked version of chariot_archer")
+    parser.add_argument("--painted",action="store_true",help="Render the colour atlas from the checked final assemblies")
     args=parser.parse_args()
     throttle(2)
-    overview(args.version,args.output,args.archer)
+    overview(args.version,args.output,args.archer,args.painted)

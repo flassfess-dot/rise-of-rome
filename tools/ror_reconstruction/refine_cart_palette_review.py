@@ -24,7 +24,7 @@ AMBER="#f8c88a"
 ORDER=(0,16,24,8,4,20,12,28,30)
 
 
-def load_item(folder,unit):
+def load_item(folder,unit,compare=None):
     info=json.loads((folder/"colour.json").read_bytes())
     original,src,checks=stage(info["previous"],unit.name)
     if (info["name"]!=unit.name or info["source"]!=checks["parts"]["output"]
@@ -41,11 +41,23 @@ def load_item(folder,unit):
     scores=np.asarray([r[3:5] for r in rows],float).reshape(32,45,2)
     if not np.allclose(scores.mean((0,1)),[info["scores"][j] for j in ("before","after")]):
         raise ValueError("Check frame metrics")
-    return PixelCentre(unit),playback(src/"walk.glb"),pixels(tree,buf),scores,info
+    track=playback(src/"walk.glb")
+    baseline=track
+    info["comparison"]=info["source"]
+    if compare:
+        from refine_cart_angles import read
+        _,earlier,old=stage(compare,unit.name)
+        baseline=playback(earlier/"walk.glb")
+        info["comparison"]=old["parts"]["output"]
+        before=read(earlier)
+        if len(track[0])!=len(baseline[0]) or len(baseline[0])!=45:
+            raise ValueError("Different clip lengths")
+        scores[:,:,0]=before[:,:,2]
+    return PixelCentre(unit),track,pixels(tree,buf),scores,info,baseline
 
 
 def field(lib,name,item,d):
-    seq,(xyz,faces,uv,old,_),new,scores,info=item
+    seq,track,new,scores,info,baseline=item
     o=seq.orbit
     focus=(0.,46.,90.) if name=="chariot_archer" else (0.,59.,89.)
     basis=o.basis(d,30)
@@ -53,20 +65,21 @@ def field(lib,name,item,d):
     tl=mid-[124,73]
     area=tuple(np.r_[tl,tl+[248,146]].tolist())
     def images(p):
-        q=xyz[p]/o.meters_per_pixel@basis.T
-        q[:,:2]+=o.anchor
-        # Crop the native raster identically for the source and both atlas states.
+        # Use the same registered crop for different shapes as well as different atlases.
         visible=[seq.frame(d,p)]
-        for atlas in (old,new):
+        for (xyz,faces,uv,_,_),atlas in [(baseline,baseline[3]),(track,new)]:
+            q=xyz[p]/o.meters_per_pixel@basis.T
+            q[:,:2]+=o.anchor
             visible.append(Image.fromarray(render(lib,q,faces,uv,atlas,o.canvas_size)))
         return [v.crop(area).resize((496,292),Image.Resampling.NEAREST) for v in visible]
     return images
 
 
-def compose(data,d):
+def compose(data,d,compare=None):
     canvas=Image.new("RGB",(1920,1080),BG)
     pen=ImageDraw.Draw(canvas)
-    pen.text((28,14),"Деревянная рама и крашеный кузов",font=font(31,True),fill=WHITE)
+    title="Возницы, настил и крашеный кузов" if compare else "Деревянная рама и крашеный кузов"
+    pen.text((28,14),title,font=font(31,True),fill=WHITE)
     pen.line((28,60,1892,60),fill="#375168",width=2)
     for i,(tag,ink) in enumerate([("Оригинал",WHITE),("До правки",AMBER),("После правки",GREEN)]):
         pen.text((577+531*i,91),tag,fill=ink,font=font(26,True),anchor="mm")
@@ -87,13 +100,13 @@ def compose(data,d):
     return canvas
 
 
-def film(edition,all_views=False):
+def film(edition,all_views=False,compare=None):
     base=output_folder(edition,"chariot").parent
     target=base/"materials.mp4"
     tmp=base/"materials.build.mp4"
     if target.exists():raise FileExistsError(target)
     units=discover(ASSETS)
-    data={name:load_item(base/name,units[name]) for name in UNITS}
+    data={name:load_item(base/name,units[name],compare) for name in UNITS}
     lib=native(ROOT)
     directions=list(range(32)) if all_views else ORDER
     cmd=["ffmpeg","-v","error","-n","-f","rawvideo","-pix_fmt","rgb24","-s","1920x1080",
@@ -103,7 +116,7 @@ def film(edition,all_views=False):
     files={}
     with subprocess.Popen(cmd,stdin=subprocess.PIPE,env=encoder_environment()) as stream:
         for i,d in enumerate(directions):
-            plate=compose(data,d)
+            plate=compose(data,d,compare)
             closures=[field(lib,key,data[key],d) for key in UNITS]
             for p in range(45):
                 pic=plate.copy()
@@ -126,13 +139,14 @@ def film(edition,all_views=False):
     tmp.replace(target)
     files[target.name]=sha(target)
     save(base/"materials.json",dict(files=files,frames=count,views=directions,period=45,
-         sources={name:[a[4]["source"],a[4]["files"]["assembly.glb"]] for name,a in data.items()}))
+         compare=compare,sources={name:[a[4]["comparison"],a[4]["files"]["assembly.glb"]] for name,a in data.items()}))
 
 
 if __name__=="__main__":
     parser=argparse.ArgumentParser()
     parser.add_argument("edition")
     parser.add_argument("--all",action="store_true")
+    parser.add_argument("--compare",help="Earlier checked assembly for driver and material changes together")
     args=parser.parse_args()
     throttle(2)
-    film(args.edition,args.all)
+    film(args.edition,args.all,args.compare)

@@ -45,6 +45,12 @@ def charts(parent,out,used,index,scale,src,extent):
     if rgb.shape!=(len(rgb),len(rgb),3):raise ValueError("Expected a square atlas")
     dist,weld=cKDTree(parent.vertices).query(v/scale)
     if dist.max()>.0004 or len(np.unique(weld))!=len(parent.vertices):raise ValueError("Incorrect source")
+    if extent==0:
+        if (not np.array_equal(parent.faces,out.faces) or not np.array_equal(used,np.arange(len(out.vertices)))
+                or not np.array_equal(index,np.arange(len(out.faces)))):
+            raise ValueError("Reusing the UVs requires identical topology")
+        align(parent.faces,f,weld)
+        return weld,f,uv,rgb
     old=align(parent.faces,f,weld)[index]
     verts,tri=np.unique(old,return_inverse=True)
     full=np.searchsorted(used,weld[verts])

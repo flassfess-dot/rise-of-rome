@@ -42,7 +42,7 @@ def package(edition):
                 or info["geometry"]!=proof["parts"]["source"] or info["rig"]!=proof["source"]
                 or set(info["files"])!={"assembly.glb","validation.json","colour.csv"}
                 or any(sha(src/f)!=h for f,h in info["files"].items())
-                or movie["sources"][name]!=[info["source"],info["files"]["assembly.glb"]]):
+                or movie["sources"][name][1]!=info["files"]["assembly.glb"]):
             raise ValueError("Check source assembly")
         if signature(*read_glb(src/"assembly.glb"))!=signature(*read_glb(baseline/"assembly.glb")):
             raise ValueError("Changed rig or non-colour data")
@@ -57,10 +57,37 @@ def package(edition):
                 or not (values[:,:,2].mean(1)<values[:,:,1].mean(1)).all()
                 or np.sum(values[:,:,2]<values[:,:,1])!=scores["improved"]):
             raise ValueError("Check colour scores")
+        if movie.get("compare"):
+            from refine_cart_angles import read
+            _,earlier,source=stage(movie["compare"],name)
+            if source["parts"]["output"]!=movie["sources"][name][0]:
+                raise ValueError("Incorrect comparison edition")
+            before=read(earlier)
+            values[:,:,1]=before[:,:,2]
+            comparison=src/"comparison.csv"
+            with comparison.open("w",encoding="utf-8-sig",newline="") as stream:
+                writer=csv.writer(stream,delimiter=";")
+                writer.writerow(["Ракурс","Фаза","Силуэт до, %","Силуэт после, %","Ошибка RGB до","Ошибка RGB после"])
+                for d in views:
+                    for p in range(45):
+                        writer.writerow([f"D{d:02}",p+1,float(before[d,p,0])*100,*values[d,p]])
+            paths.append(comparison)
+        elif movie["sources"][name][0]!=info["source"]:
+            raise ValueError("Incorrect initial assembly")
         dataset.append(dict(name=name,title=title,scores=np.round(values[:,:,1:],6).tolist()))
         paths.extend([src/"colour.json",*(src/file for file in info["files"])])
-        print(name,scores["improved"],"of 1440","MAE",scores["before"],scores["after"],flush=True)
+        print(name,int(np.sum(values[:,:,2]<values[:,:,1])),"of 1440","MAE",values[:,:,1:].mean((0,1)),flush=True)
     layout=Path(__file__).with_name("cart_palette.html").read_text(encoding="utf-8")
+    if movie.get("compare"):layout=layout.replace("colour.csv","comparison.csv")
+    if (folder/"overview.json").is_file():
+        preview=json.loads((folder/"overview.json").read_bytes())
+        if (set(preview["files"])!={"overview.mp4","overview.png"} or preview["period"]!=45
+                or len(preview["views"])!=8 or set(preview["sources"])!=set(UNITS)
+                or any(sha(folder/f)!=h for f,h in preview["files"].items())
+                or any(preview["sources"][name][1]!=movie["sources"][name][1] for name in UNITS)):
+            raise ValueError("Check full-unit overview")
+        layout=layout.replace('<nav><a href="materials.mp4">','<nav><a href="overview.mp4">Модели целиком</a><a href="materials.mp4">')
+        paths.extend([folder/"overview.json",folder/"overview.mp4",folder/"overview.png"])
     page=layout.replace("%%SCORES%%",json.dumps(dataset,ensure_ascii=False,separators=(",",":")))
     index=folder/"index.html"
     index.write_text(page,encoding="utf-8")

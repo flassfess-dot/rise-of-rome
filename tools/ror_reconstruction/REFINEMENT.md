@@ -1772,3 +1772,49 @@ python refine_cart_palette_gallery.py paint_v742
 базового цвета сверяются побайтно. Это сохраняет анимацию, скелет, UV,
 отдельные объекты и карты материалов. Дальнейшие изменения геометрии
 требуют повторного расчёта видимости и проверки движения.
+
+### Стойка в двух высоких кузовах и сравнение готовых сборок
+
+Высота настила и расстояние между ступнями у каждого типа свои. Для
+обычной колесницы центры подошв в координатах спрайта равны (−16, 86)
+и (2,65, 52), для серпоносной (−16, 87) и (2,65, 53,3). Обе стопы
+стоят на настиле с технологическим зазором 0,18 пикселя. Ближняя
+стопа развёрнута на −44°, дальняя на 8°. Ширина голени и наклон
+ткани меняются плавно до колена. Изменения выше пояса запрещены.
+При неизменном количестве и порядке граней сохраняем исходную
+развёртку. Повторно вычисляем цвет обуви, нижней части одежды и
+настила. Заново проверяем все контакты, в том числе между фазами.
+
+```powershell
+python refine_occupant.py family_v327/chariot --coach --fit refine_v649 --harness coach_v656 --version posture_v748 --stance tow_v670
+python refine_occupant.py family_v327/scythed_chariot --coach --fit refine_v649 --harness coach_v656 --version posture_v748 --stance tow_v670
+python refine_assembly.py posture_v748/chariot --version parts_v749 --compare tow_v670
+python refine_assembly.py posture_v748/scythed_chariot --version parts_v749 --compare tow_v670
+python refine_motion.py --limit 0 --compare tuned658 posture_v748/chariot
+python refine_motion.py --limit 0 --compare tuned658 posture_v748/scythed_chariot
+python refine_check_assembly.py posture_v748 parts_v749 chariot scythed_chariot --compare tow_v670
+```
+
+Перенесите проверенный каталог `parts_v734/chariot_archer` в
+`parts_v749` без изменения файлов. Команды для новой галереи
+и обработки всех трёх моделей приведены ниже. При повторном
+использовании готового каталога лучника из `paint_v742` укажите
+в конце первой команды только `chariot scythed_chariot`. При этом
+нужно сохранить и исходный каталог проверки лучника.
+
+```powershell
+python refine_cart_publish.py parts_v749 paint_v750
+python refine_cart_overview.py posture_v748 paint_v750 --archer stance_v733 --painted
+python refine_cart_palette_review.py paint_v750 --all --compare parts_v720
+python refine_cart_palette_gallery.py paint_v750
+```
+
+В `overview.mp4` видны модели целиком на восьми ракурсах. В
+`materials.mp4` крупно показаны те же сборки во всех 32 направлениях.
+С параметром `--compare` средний столбец и таблицы `comparison.csv`
+используют выбранную более раннюю сборку. В этом примере это положение
+ног и цвет до обеих правок. При сравнении разных поз площадь общей
+непрозрачной области со спрайтом рассчитывается для каждой модели
+отдельно. Таблицы `colour.csv` позволяют оценить отдельно последнюю
+правку цвета при неизменном силуэте. Если любые данные сборки кроме
+изображения базового цвета изменились, проверка останавливает публикацию.

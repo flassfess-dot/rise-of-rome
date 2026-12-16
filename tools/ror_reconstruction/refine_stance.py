@@ -55,7 +55,14 @@ def bootprints(vertices,sole):
     return [vertices[sole&((vertices[:,0]< -5.)==near)] for near in (True,False)]
 
 
-def validate_stance(body,model,tags,sole):
+ANCHORS={
+    "chariot_archer":[[-16.67,59.73,57.58],[4.92,39.68,57.58]],
+    "chariot":[[-16.11,85.96,53.58],[1.97,52.,53.58]],
+    "scythed_chariot":[[-15.96,87.06,52.98],[1.89,52.94,52.98]],
+}
+
+
+def validate_stance(body,model,tags,sole,name="chariot_archer"):
     """Fitting the cloth must not reverse the tiny triangles where it meets the legs."""
     v=body.vertices
     w=model.vertices
@@ -67,7 +74,7 @@ def validate_stance(body,model,tags,sole):
     feet=bootprints(w,sole)
     if any(len(part)!=20 for part in feet):raise ValueError("Incorrect footprint")
     anchors=np.stack([part.mean(axis=0) for part in feet])
-    if np.max(abs(anchors-[[-16.67,59.73,57.58],[4.92,39.68,57.58]]))>2.5:
+    if np.max(abs(anchors-ANCHORS[name]))>2.5:
         raise ValueError("Missed the registered boots")
     select=moved[body.faces].any(1)
     cosine=np.sum(body.face_normals[select]*model.face_normals[select],axis=1)
@@ -83,7 +90,7 @@ def apply(source,body,rig,shape,points,tags,sole,station,scale):
     from night_worker import sha
     from refine_suite import verified
     from refine_fit import Skin
-    if source.name!="chariot_archer" or not verified(source):raise ValueError("Check pose reference")
+    if source.name not in ANCHORS or not verified(source):raise ValueError("Check pose reference")
     other=Skin.load(source/"skin.npz")
     with np.load(source/"standing.npz") as parts,np.load(source/"correction.npz") as raw, \
             np.load(source/"surface.npz") as surf:
@@ -92,8 +99,12 @@ def apply(source,body,rig,shape,points,tags,sole,station,scale):
         checks.extend((getattr(other,k),val) for k,val in vars(rig).items())
         if any(not np.array_equal(a,b) for a,b in checks):raise ValueError("Incorrect pre-stance export")
     model=body.copy()
-    model.vertices=stance(body.vertices,tags)
-    moved,info=validate_stance(body,model,tags,sole)
+    if source.name=="chariot_archer":
+        model.vertices=stance(body.vertices,tags)
+    else:
+        from refine_crew import crew
+        model.vertices=crew(body.vertices,tags,source.name)
+    moved,info=validate_stance(body,model,tags,sole,source.name)
     if (np.any(rig.ids[moved,0]!=station) or np.any(rig.weights[moved,0]!=1.)
             or np.any(shape[:,moved]) or np.max(abs(points[:,moved]-body.vertices[moved]))>.001):
         raise ValueError("Unexpected animation at the planted feet or hem")
