@@ -28,7 +28,8 @@ from refine_impact import sweep
 from refine_cabin_color import paint_interior,separate_colours
 
 
-def run(unit,parent,version,coach=False,fit=None,harness=None,trace=None,finish=None,local=None,stance=None,joinery=None,braces=None,posts=None,overhang=None):
+def run(unit,parent,version,coach=False,fit=None,harness=None,trace=None,finish=None,local=None,stance=None,joinery=None,braces=None,posts=None,overhang=None,crest=None):
+    if crest and not posts:raise ValueError("Check the seated corner posts first")
     if posts and not braces:raise ValueError("Check fitted stays first")
     if braces and not joinery:raise ValueError("Check fitted shafts and handrail first")
     if joinery and (unit.name!="chariot_archer" or not stance or not local):raise ValueError("Fit the archer first")
@@ -200,6 +201,10 @@ def run(unit,parent,version,coach=False,fit=None,harness=None,trace=None,finish=
             from refine_posts import apply as apply_posts
             reference_cart=body
             body,points,post_info=apply_posts(output_folder(posts,name),body,rig,adjusted,points,tags)
+        if crest:
+            from refine_crest import apply as apply_crest
+            reference_cart=body
+            body,points,upper=apply_crest(output_folder(crest,name),body,rig,adjusted,points,tags)
         checked,poses,bounds=guard(body,rig,adjusted,tick,gradual=True)
         if not np.array_equal(checked,adjusted) or np.max(abs(poses-points))>.001:
             raise ValueError("Chassis changed the original animation")
@@ -227,6 +232,7 @@ def run(unit,parent,version,coach=False,fit=None,harness=None,trace=None,finish=
     if finish:info["finish"]=coachwork
     if braces:info["braces"]=stays
     if posts:info["posts"]=post_info
+    if crest:info["crest"]=upper
     save(dest/"standing.json",info)
     save(dest/"bounds.json",bounds)
     np.savez(dest/"standing.npz",index=index,used=used,inside=inside,sole=sole,floor=floor,removed_fixed=removed,**(dict(roles=tags) if coach else {}))
@@ -239,7 +245,7 @@ def run(unit,parent,version,coach=False,fit=None,harness=None,trace=None,finish=
     base=dest/"unpainted.glb"
     if posts:
         from refine_joinery import export
-        tex,tile,settings,mapping=export(output_folder(posts,name),base,reference_cart,
+        tex,tile,settings,mapping=export(output_folder(crest or posts,name),base,reference_cart,
                                          body,rig,adjusted,tags,scale)
     elif braces:
         from refine_stays import export
@@ -329,6 +335,7 @@ if __name__=="__main__":
     parser.add_argument("--joinery",help="Reprofile shafts, braces, timbers and trim on a checked standing cart")
     parser.add_argument("--braces",help="Fit both articulated front stays to the checked joinery")
     parser.add_argument("--posts",help="Taper both pairs of supports and seat the fittings on a checked cart")
+    parser.add_argument("--crest",help="Refit the painted box upper edge and eight fittings together")
     parser.add_argument("--overhang",help="Refit rear timbers and deck after verifying the standing pose")
     args=parser.parse_args()
     version,name=args.case.split("/")
@@ -337,4 +344,4 @@ if __name__=="__main__":
     if device is None:os.environ.pop("CUDA_VISIBLE_DEVICES",None)
     else:os.environ["CUDA_VISIBLE_DEVICES"]=device
     torch.set_num_threads(1)
-    run(discover(ASSETS)[name],version,args.version,args.coach,args.fit,args.harness,args.trace,args.finish,args.local,args.stance,args.joinery,args.braces,args.posts,args.overhang)
+    run(discover(ASSETS)[name],version,args.version,args.coach,args.fit,args.harness,args.trace,args.finish,args.local,args.stance,args.joinery,args.braces,args.posts,args.overhang,args.crest)

@@ -269,24 +269,31 @@ def check_overhang(src,previous,meta,assembly,rig,raw,pack):
         return fitted
 
 
-def check_posts(src,previous,meta,assembly,rig,raw,pack):
+def check_posts(src,previous,meta,assembly,rig,raw,pack,crest=False):
     """Check all four seats and replay the fitted cart from its verified parent."""
     import trimesh
     from scipy.spatial import cKDTree
     from refine_coach_paint import field_map
-    from refine_posts import apply
     from rig_gltf import read_mesh,accessor
-    stat=meta["posts"]
+    if crest:
+        from refine_crest import apply
+        step,base="crest","posts"
+    else:
+        from refine_posts import apply
+        step,base="posts","braces"
+    stat=meta[step]
     assert src.name=="chariot_archer" and previous.parent.name==stat["version"]
     assert sha(previous/"walk.glb")==stat["source"]
     parent=read(previous/"corrective.json")["standing"]
-    initial=output_folder(parent["braces"]["version"],src.name)
+    initial=output_folder(parent[base]["version"],src.name)
     assert verified(initial)
     for field in ("braces","finish","hitch","trace","fit","station","driver","driver_faces","rigid_structure","tile"):
         assert parent[field]==meta[field]
+    if crest:assert parent["posts"]==meta["posts"]
     old=Skin.load(previous/"skin.npz")
     with np.load(previous/"standing.npz") as parts,np.load(previous/"correction.npz") as ref:
-        fitted=check_braces(previous,initial,parent,assembly,old,ref,parts)
+        replay=check_posts if crest else check_braces
+        fitted=replay(previous,initial,parent,assembly,old,ref,parts)
         faces=np.load(previous/"surface.npz")["f"]
         model=trimesh.Trimesh(ref["base"],faces,process=False)
         body,actual,info=apply(previous,model,old,ref["shape"],ref["points"],parts["roles"])
@@ -296,7 +303,17 @@ def check_posts(src,previous,meta,assembly,rig,raw,pack):
         assert all(np.array_equal(ref[key],raw[key]) for key in ("shape","weights","scale"))
         assert set(parts.files)==set(pack.files) and all(np.array_equal(parts[k],pack[k]) for k in parts.files)
         assert all(np.array_equal(getattr(rig,k),value) for k,value in vars(old).items())
-        changed=np.isin(pack["roles"],["Upright","Trim"])
+        changed=np.isin(pack["roles"],["Body" if crest else "Upright","Trim"])
+        if crest:
+            from refine_posts import layout
+            for _,_,_,trims,n in layout(ref["base"],parts["roles"]):
+                for trim in trims:
+                    changed[trim[:n]]=False
+                    changed[trim[-2]]=False
+            wall=np.where(parts["roles"]=="Body")[0].reshape(71,16)
+            changed[wall[:,:4]]=False
+            changed[wall[:,12:]]=False
+            assert np.array_equal(ref["base"][~changed],raw["base"][~changed])
         assert np.array_equal(ref["points"][:,~changed],actual[:,~changed])
         gaps=np.asarray([r["post_distance_px"] for r in assembly["values"]])
         assert gaps.shape==(46,12) and 0.<gaps.min()<=gaps.max()<1.
@@ -456,7 +473,7 @@ def check(name,version,output,compare=None):
             if "overhang" in meta:
                 calibrated=check_overhang(src,previous,meta,assembly,rig,raw,pack)
             elif "posts" in meta:
-                calibrated=check_posts(src,previous,meta,assembly,rig,raw,pack)
+                calibrated=check_posts(src,previous,meta,assembly,rig,raw,pack,crest="crest" in meta)
             elif "braces" in meta:
                 calibrated=check_braces(src,previous,meta,assembly,rig,raw,pack)
             elif "finish" in meta:
