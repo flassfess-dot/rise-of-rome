@@ -85,10 +85,11 @@ def publish(src,model,report,movie,ref,dest):
         Image.fromarray(image).save(png,format="PNG",compress_level=2)
         pack.append(dict(actor=name,uv=encode(uv.astype("<f4")),ids=encode(ids.astype("<u4")),
                          tri=encode(tri.astype("<u4")),atlas=encode(png.getvalue())))
-    if stage.plate is not None:
-        png=BytesIO()
-        Image.fromarray(stage.plate).save(png,format="PNG",compress_level=2)
-        pack[1]["contact"]=encode(png.getvalue())
+    for index,texture in enumerate((stage.shade,stage.plate)):
+        if texture is not None:
+            png=BytesIO()
+            Image.fromarray(texture).save(png,format="PNG",compress_level=2)
+            pack[index]["contact"]=encode(png.getvalue())
     wheel="rims" in check
     wood="wood" in check
     person="person" in check
@@ -111,9 +112,10 @@ def publish(src,model,report,movie,ref,dest):
             pack.append(dict(actor="previous",layer=old.names.index(part),uv=encode(uv.astype("<f4")),
                              ids=encode((index+motion.shape[1]).astype("<u4")),
                              tri=encode(tri.astype("<u4")),atlas=encode(png.getvalue())))
-            if part=="chariot" and old.plate is not None:
+            texture={"chariot":old.plate,"horse":old.shade}.get(part)
+            if texture is not None:
                 png=BytesIO()
-                Image.fromarray(old.plate).save(png,format="PNG",compress_level=2)
+                Image.fromarray(texture).save(png,format="PNG",compress_level=2)
                 pack[-1]["contact"]=encode(png.getvalue())
             motion=np.concatenate([motion,old.positions[:,unique]],axis=1)
         if wheel:
@@ -133,6 +135,7 @@ def publish(src,model,report,movie,ref,dest):
                 v["detail"]=(v["offset"]+projected[projected[:,2].argmax(),:2]).tolist()
             elif horse:
                 head=[0.,-204.,143.] if rec.get("plume") else [side,-159.,85.]
+                if rec.get("flank"):head=[0.,-64.,95.]
                 v["detail"]=(v["offset"]+(basis@np.array(head))[:2]).tolist()
             elif person:
                 target=np.array([0.,25.,158.] if src.name=="chariot_archer" else [0.,52.,162.])
@@ -143,7 +146,7 @@ def publish(src,model,report,movie,ref,dest):
             else:v["detail"]=v["hip"]
     positions=np.rint(motion*64)
     if abs(positions).max()>=32767:raise ValueError("Pose exceeds playback range")
-    data=dict(unit=src.name,wheel=wheel,wood=wood,person=person,horse=horse,plume=rec.get('plume',False),actors=pack,motion=encode(positions.astype("<i2")),count=positions.shape[1],views=views["views"],
+    data=dict(unit=src.name,wheel=wheel,wood=wood,person=person,horse=horse,flank=rec.get('flank',False),plume=rec.get('plume',False),actors=pack,motion=encode(positions.astype("<i2")),count=positions.shape[1],views=views["views"],
               paths={key:link(model/(key+".glb")) for key in (*stage.names,"assembly")},
               ms=stage.seq.unit.ms,video=link(movie/"models.mp4"),poster=link(movie/(film["chapters"][0]["poster"] if person or horse else "wood_08.png" if wood else "wheel_00.png" if wheel else "rear_24.png")),
               chapters=film["chapters"],summary=check["summary"],rear=check["rear"],checks=rec["checks"])

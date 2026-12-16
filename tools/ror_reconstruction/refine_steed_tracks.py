@@ -61,7 +61,7 @@ def audit(model,dest,source,horse):
         sk=Skin.load(src/"skin.npz")
         labels,_,weights=groups(sk,len(part))
         before,after=[distances(target,p[:,-len(part):],weights) for p in (prior,final)]
-        if rec.get("plume"):
+        if rec.get("plume") or rec.get("flank"):
             if not np.array_equal(prior[:,-len(part):],final[:,-len(part):]):
                 raise ValueError("Transferred hindquarters changed")
             report.update(fixed_rear=len(part))

@@ -32,6 +32,8 @@ def poster(shots,d,t,kind,wide,close,heading=None):
     pen=ImageDraw.Draw(page)
     title,labels={
         "donor":("Круп и задние ноги   /   Перенос с коня всадника",["Тяжёлая кавалерия в игре","Конь до переноса","Конь после переноса","В сборе"]),
+        "flank":(heading,["Парная упряжка в игре","Конь до правки","Конь после правки","В сборе"]),
+        "coat":(heading,["Оригинал в игре","Конь до правки","Конь после правки","В сборе"]),
         "team":(heading,["Оригинал в игре","До правки","После правки","Без колесницы"]),
         "person":(heading,["Оригинал в игре","До правки","После правки","Фигура отдельно"]),
         "wheel":(heading,["Оригинал в игре","До правки","После правки","Колесница отдельно"]),
@@ -45,7 +47,7 @@ def poster(shots,d,t,kind,wide,close,heading=None):
     pen.line((32,76,1888,76),"#32465b",width=3)
     pen.line((32,76,32+1856*(t+1)/45,76),NEW,width=3)
     for i,(x,im,text) in enumerate(zip(COLS,shots,labels,strict=True)):
-        pen.text((x,96),text,NEW if i==({"horse":1,"compare":2,"stride":2,"wheel":2,"person":2,"team":2,"donor":2}.get(kind,3)) else INK,font=font(26,True))
+        pen.text((x,96),text,NEW if i==({"horse":1,"compare":2,"stride":2,"wheel":2,"person":2,"team":2,"donor":2,"flank":2,"coat":2}.get(kind,3)) else INK,font=font(26,True))
         pen.rectangle((x,142,x+447,437),fill="#213041")
         full=im.crop(wide)
         s=min(446/full.width,294/full.height)
@@ -64,6 +66,7 @@ def poster(shots,d,t,kind,wide,close,heading=None):
             detail=im.crop(close).resize((448,552),Image.Resampling.NEAREST)
             page.paste(detail,(x,447),detail)
     hint="Внизу каждая модель увеличена отдельно" if kind=="parts" else "Внизу один участок во всех колонках"
+    if kind=="flank":hint="Слева конь из парной упряжки с открытым боком"
     pen.text((32,1020),hint,GOLD,font=font(23,True))
     label="Всадник  •  30 фаз за цикл      Колесница  •  45 фаз" if kind=="donor" else "Одна фаза шага во всех колонках   •   15 фаз в секунду"
     pen.text((1887,1021),label,DIM,font=font(23),anchor="ra")

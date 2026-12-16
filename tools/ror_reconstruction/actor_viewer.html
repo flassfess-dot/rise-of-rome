@@ -100,12 +100,12 @@ if(wheels){
  $('solo').hidden=$('variants').hidden=$('hip').hidden=false;
  $('variants').setAttribute('aria-label','Версия модели');
  $('press').textContent='Кнопки «До» и «После» меняют модель в одной фазе. Пробел ставит на паузу, стрелки ← → меняют ракурс.';
- $('detail').textContent=D.plume?'Голова и плюмаж':horse?'Голова и грудь':person?'Крупно · фигура':wood?'Крупно · рама':'Крупно · колесо';
+ $('detail').textContent=D.flank?'Бок коня':D.plume?'Голова и плюмаж':horse?'Голова и грудь':person?'Крупно · фигура':wood?'Крупно · рама':'Крупно · колесо';
  $('solo').textContent=person?(driver?'Только возница':'Только лучник'):team?'Только кони':'Только конь';
  if(driver)document.querySelector('[data-bit="4"]').textContent='Возница';
  if(team)document.querySelector('[data-bit="1"]').textContent='Пара коней';
  d=wood||person?8:0;
- if(horse){hip=true;bits=1;d=16}
+ if(horse){hip=!D.flank;bits=1;d=16}
 }
 if(gait){
  document.title='Конь колесницы · До и после';
@@ -120,7 +120,7 @@ for(const [id,url] of Object.entries(D.paths)){
  const a=document.createElement('a');a.textContent=names[id];a.href=url;a.className='btn';a.download=id+'.glb';$('download').append(a);
 }
 const movie=$('movie');movie.src=D.video;movie.poster=D.poster;$('videoLink').href=D.video;
-const titles={team:'Упряжка',person:'Фигура',wheel:'Колесо',wood:'Рама',compare:'Сравнение',parts:'Детали',rear:'Рама',stride:'Сборка',horse:'Конь'};
+const titles={flank:'Образец',coat:'Без оглоблей',team:'Упряжка',person:'Фигура',wheel:'Колесо',wood:'Рама',compare:'Сравнение',parts:'Детали',rear:'Рама',stride:'Сборка',horse:'Конь'};
 for(const part of D.chapters){
  const btn=document.createElement('button');btn.textContent=titles[part.kind]+' · D'+fmt(part.view);
  btn.onclick=()=>{movie.currentTime=part.start;movie.play().catch(()=>{});};$('cuts').append(btn);
@@ -129,6 +129,10 @@ movie.ontimeupdate=()=>[...$('cuts').children].forEach((el,i)=>flag(el,i===Math.
 const pct=x=>(100*x).toFixed(2).replace('.',',')+'%';
 $('audit').textContent='В просмотрщике показаны положения вершин после импорта в Blender. На D24 конь виден через раму во всех 45 фазах. Совпадение силуэта со спрайтом по 1 440 кадрам — '+pct(D.summary.before.mean)+(gait?' до замены коня и ':' до разделения и ')+pct(D.summary.after.mean)+' после.';
 if(wheels)$('audit').textContent='Модели показаны после импорта в Blender. Среднее совпадение силуэта со спрайтом по 1 440 кадрам выросло с '+pct(D.summary.before.mean)+' до '+pct(D.summary.after.mean)+'. В '+D.summary.better+' кадрах совпадение улучшилось, в '+D.summary.worse+' уменьшилось.'+(team&&!wood&&!person&&!horse?' У правого коня также исправлен микроконтакт между фазами.':'');
+if(D.flank){
+ $('audit').textContent='После импорта в Blender совпадение силуэта со спрайтом осталось прежним во всех 1 440 кадрах. Средний IoU — '+pct(D.summary.after.mean)+'. Ошибка цвета RGB по сборке снизилась с '+D.summary.before.mae.toFixed(2).replace('.',',')+' до '+D.summary.after.mae.toFixed(2).replace('.',',')+'.';
+ $('press').textContent='Нажмите «До» и «После», чтобы сравнить бока коня. При включении колесницы на коне появляется тень от оглоблей. Стрелки ← → меняют ракурс, пробел ставит на паузу.';
+}
 const raw=s=>{const b=atob(s),x=new Uint8Array(b.length);for(let i=0;i<b.length;i++)x[i]=b.charCodeAt(i);return x.buffer};
 function photo(url){return new Promise((ok,fail)=>{const a=new Image();a.onload=()=>ok(a);a.onerror=()=>fail(new Error(url.slice(-30)));a.src=url})}
 function error(e){$('live').hidden=true;$('bad').hidden=false;$('bad').textContent='Для просмотра моделей нужен WebGL 2. Ниже доступны видео и файлы GLB.';console.error(e)}
@@ -196,7 +200,7 @@ async function start(){
  let sheet=null,ready=-1;
  function paint(){
     if(!sheet||ready!==d)return;
-    const v=D.views[d],s=zoom?(wheels&&!hip?(D.plume?3.7:horse?1.86:person?2.16:wood?2.45:3.05):gait||hip?1.98:2.45):1;
+    const v=D.views[d],s=zoom?(wheels&&!hip?(D.flank?2.85:D.plume?3.7:horse?1.86:person?2.16:wood?2.45:3.05):gait||hip?1.98:2.45):1;
     const [x,y]=zoom?(hip?v.hip:v.detail):[224,192];
     const a=224-x*s,b=192-y*s;
     ctx.clearRect(0,0,896,768);
@@ -217,7 +221,7 @@ async function start(){
         }
         gl.bindVertexArray(vao);gl.bindBuffer(gl.ARRAY_BUFFER,vb);
         gl.bufferSubData(gl.ARRAY_BUFFER,0,pos);
-        gl.bindTexture(gl.TEXTURE_2D,(bits&4)&&lit?lit:tex);
+        gl.bindTexture(gl.TEXTURE_2D,(bits&(layer===0?2:4))&&lit?lit:tex);
         gl.drawElements(gl.TRIANGLES,count,gl.UNSIGNED_INT,0);
     });
     $('phase').textContent=fmt(t+1)+' / 45';$('timeline').value=t+1;
@@ -246,7 +250,7 @@ async function start(){
  $('cw').onclick=()=>change(d+1);$('ccw').onclick=()=>change(d-1);
  $('solo').onclick=()=>{
     bits=person?4:1;
-    if(wheels){zoom=true;hip=!person}
+    if(wheels){zoom=true;hip=!person&&!D.flank}
     paint()
  };
  $('was').onclick=()=>{if(!wheels)bits|=1;previous=true;paint()};

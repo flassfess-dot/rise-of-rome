@@ -142,7 +142,7 @@ def write(scene,raw,key,image,file):
     return dict(joints=len(keep),texels=count,frames=len(x),meshes=[m["name"] for m in tree["meshes"]])
 
 
-def combine(paths,destination,occupied=None):
+def combine(paths,destination,occupied=None,horse_contact=None):
     """No transforms, retiming or replacement surfaces. One animation drives three skins."""
     clip=dict(name="Walk",samplers=[],channels=[])
     keys_in=ACTORS if "archer" in paths else ("horse","chariot","driver")
@@ -167,6 +167,8 @@ def combine(paths,destination,occupied=None):
             if not np.array_equal(clock,ticks):raise ValueError("Different clip times")
         if key=="chariot" and occupied is not None:
             raw,_=atlas(tree,raw,occupied)
+        if key=="horse" and horse_contact is not None:
+            raw,_=atlas(tree,raw,horse_contact)
         base={k:len(out[k]) for k in keys}
         for v in tree["bufferViews"]:v["byteOffset"]=v.get("byteOffset",0)+len(binary)
         for a in tree["accessors"]+tree["images"]:a["bufferView"]+=base["bufferViews"]

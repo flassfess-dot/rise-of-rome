@@ -51,17 +51,23 @@ class Stage:
             all_faces.append(tri+first)
             first+=len(ids)
             parts.extend([1<<i]*len(tri))
-        self.occupied=self.atlas
-        self.plate=None
+        self.occupied=self.coupled=self.atlas
+        self.plate=self.shade=None
         if rec.get("contact"):
             scene,raw=read_glb(model/"assembly.glb")
-            mat,=[p for p in scene["materials"] if p["name"].startswith("chariot.")]
-            slot=mat["pbrMetallicRoughness"]["baseColorTexture"]["index"]
-            view=scene["images"][scene["textures"][slot]["source"]]["bufferView"]
-            a,b=span(scene,view)
-            self.plate=np.asarray(Image.open(BytesIO(raw[a:b])))
+            def texture(owner):
+                mat,=[p for p in scene["materials"] if p["name"].startswith(owner+".")]
+                slot=mat["pbrMetallicRoughness"]["baseColorTexture"]["index"]
+                view=scene["images"][scene["textures"][slot]["source"]]["bufferView"]
+                a,b=span(scene,view)
+                return np.asarray(Image.open(BytesIO(raw[a:b])))
+            self.plate=texture("chariot")
             self.occupied=self.atlas.copy()
             self.occupied[:n,n:]=self.plate
+            if rec.get("flank"):
+                self.shade=texture("horse")
+                self.coupled=self.atlas.copy()
+                self.coupled[:n,:n]=self.occupied[:n,:n]=self.shade
         self.uv=np.ascontiguousarray(np.vstack(all_uv),np.float32)
         self.ids=np.concatenate(all_ids)
         parts=np.asarray(parts)
@@ -79,7 +85,8 @@ class Stage:
         if k in (1,2,4):
             ids,f,uv,image=self.actors[self.names[k.bit_length()-1]]
             return render(self.lib,q[ids],f,uv,image,size)
-        return render(self.lib,q[self.ids],self.tri[k],self.uv,self.occupied if k&4 else self.atlas,size)
+        maps=self.occupied if k in (6,7) else self.coupled if k==3 else self.atlas
+        return render(self.lib,q[self.ids],self.tri[k],self.uv,maps,size)
 
 
 def through(stage,prior):
