@@ -69,7 +69,7 @@ def temporal_step(cur,start,step,strength):
 
 @torch.no_grad()
 def optimize(seq,mesh,skin,original,weights,points,selected,steps,cap,log,focus=False,constant=False,margin=.0007,detector=detect,
-             target=None,smoothing=0.):
+             target=None,smoothing=0.,target_scores=None):
     model=Silhouettes(seq,30,mesh)
     field=affine(skin,1)
     a=field[...,:3].contiguous()
@@ -93,11 +93,19 @@ def optimize(seq,mesh,skin,original,weights,points,selected,steps,cap,log,focus=
         radii=budget.amin(0,keepdim=True) if constant else budget
         return start+bound(bound(q,caps)-start,radii)
     priority=None
-    if smoothing and (target is None or not np.array_equal(weights,np.eye(len(points)))):
+    compare=target is not None or target_scores is not None
+    if smoothing and (not compare or not np.array_equal(weights,np.eye(len(points)))):
         raise ValueError("Smoothing requires phase offsets")
-    if target is not None:
+    if compare:
         if focus or constant:raise ValueError("Choose only one type of emphasis")
-        _,baseline=model.forces(gpu(target),per_view=True)
+        if target_scores is None:
+            _,baseline=model.forces(gpu(target),per_view=True)
+        else:
+            # A reference with different connectivity cannot use this mesh's index buffer.
+            baseline=gpu(target_scores)
+            if (target is not None or baseline.shape!=(seq.period,32) or not torch.isfinite(baseline).all()
+                    or baseline.min()<0. or baseline.max()>1.):
+                raise ValueError("Expected a complete alternative silhouette reference")
         priority=torch.ones_like(baseline)
     cur=start.clone()
     best=None
@@ -113,7 +121,7 @@ def optimize(seq,mesh,skin,original,weights,points,selected,steps,cap,log,focus=
                 cur=clip(cur)
                 p=pose(cur)
         grad,score=model.forces(p,limit=1.,fine=2.37+1.63*(1.-(1.-frac)**1.9),per_view=True,priority=priority)
-        if target is not None:
+        if compare:
             # A soft floor per camera and phase. A single set of corrections
             # serves all directions. Scores are always unweighted.
             priority=.70*priority+.30*(1.+((baseline+margin-score)*16500.).clamp(0.,18.))
@@ -128,13 +136,13 @@ def optimize(seq,mesh,skin,original,weights,points,selected,steps,cap,log,focus=
             gain=(gap*25.+down*1200.).clamp_max(25.)
             grad+=side*(gain/32.)[:,None,None]
         if i%10==0 or i==steps:
-            if not i:old=score.clone() if target is None else baseline
+            if not i:old=baseline if compare else score.clone()
             mean=float(score.mean())
             row=dict(step=i,mean=mean,low=float(score.min()),hits=len(contacts),
                      worse=int((score<old).sum()),change=float(length(cur-start).max()))
             history.append(row)
             merit=mean-.00001*len(contacts)
-            if target is not None:
+            if compare:
                 row["loss"]=float((score-old).min())
                 merit-=.003*float((old-score).relu().sum())+.000001*row["worse"]
             if best is None or merit>best[0]:best=merit,cur.clone(),i
