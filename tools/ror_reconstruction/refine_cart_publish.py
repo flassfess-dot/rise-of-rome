@@ -130,7 +130,7 @@ def compare_samples(tile,candidate,rays):
     return matrix
 
 
-def export(previous,output,name,detail=False,highlights=False):
+def export(previous,output,name,detail=False,highlights=False,grain=False):
     import json,csv
     from night_worker import sha,save,VALIDATOR
     from night_review import playback
@@ -155,7 +155,19 @@ def export(previous,output,name,detail=False,highlights=False):
     fitted=fit(tile,codes,rays,detail)
     extra={}
     held=np.arange(first,32,4)
-    if highlights:
+    if grain:
+        from refine_grain import upper_face,finish
+        if highlights or not detail:raise ValueError("Grain includes its own highlight pass")
+        geo=upper_face(seq,track,kind,start)
+        cv2,_=finish(cv,rays[train],codes,name,geo)
+        full,measurements=finish(fitted,rays,codes,name,geo)
+        evaluation=compare_samples(cv,cv2,rays)[held]
+        fitted_eval=compare_samples(fitted,full,rays)
+        if evaluation[:,0].mean()<=evaluation[:,1].mean() or not (fitted_eval[:,0]>fitted_eval[:,1]).all():
+            raise ValueError("Check held directions after the wood pass")
+        extra=dict(grain=dict(held=evaluation.tolist(),fit=fitted_eval.tolist(),**measurements))
+        cv,fitted=cv2,full
+    elif highlights:
         from refine_cart_palette import reflectance_pass,blend_finish
         if not detail:raise ValueError("Highlights require the detail pass")
         def polish(base,r):
@@ -223,9 +235,11 @@ if __name__=="__main__":
     parser.add_argument("output")
     parser.add_argument("names",nargs="*")
     parser.add_argument("--detail",action="store_true",help="Retain more local contrast on registered woodwork")
-    parser.add_argument("--highlights",action="store_true",help="Refine visible highlights and painted surfaces")
+    surface=parser.add_mutually_exclusive_group()
+    surface.add_argument("--grain",action="store_true",help="Reconstruct board grain and denoise connected material regions")
+    surface.add_argument("--highlights",action="store_true",help="Refine visible highlights and painted surfaces")
     args=parser.parse_args()
     light()
     for name in args.names or UNITS:
         if name not in UNITS:raise ValueError("Check cart family")
-        export(args.previous,args.output,name,args.detail or args.highlights,args.highlights)
+        export(args.previous,args.output,name,args.detail or args.highlights or args.grain,args.highlights,args.grain)

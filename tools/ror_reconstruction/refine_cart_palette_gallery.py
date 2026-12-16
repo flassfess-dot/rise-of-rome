@@ -98,10 +98,25 @@ def package(edition):
         paths.extend(archer/p for p in detail["files"])
         layout=layout.replace('<a href="materials.mp4">',
             '<a href="chariot_archer/joinery.mp4">Лучник крупно</a><a href="materials.mp4">')
+    if (folder/"deck.json").is_file():
+        from refine_platform_review import VIEWS,PHASE
+        record=json.loads((folder/"deck.json").read_bytes())
+        if (record["sources"]!=movie["sources"] or record["views"]!=list(VIEWS)
+                or record["phase"]!=PHASE or set(record["files"])!={f"deck{d:02}.png" for d in VIEWS}
+                or any(sha(folder/f)!=h for f,h in record["files"].items())):
+            raise ValueError("Check platform comparison")
+        paths.append(folder/"deck.json")
+        paths.extend(folder/p for p in record["files"])
+        links=" ".join(f'<a href="deck{d:02}.png">D{d:02}</a>' for d in VIEWS)
+        layout=layout.replace("<footer>",f"<p>Настил крупно и отдельно от кузова · {links}</p>\n<footer>")
     if any((folder/name/"verified.json").is_file() for name in UNITS):
         from refine_cart_inspect import page as parts_page
         paths.extend(parts_page(folder,movie))
         layout=layout.replace("<nav><a ",'<nav><a href="parts.html">Показать по частям</a><a ',1)
+    if (folder/"separate.json").is_file():
+        if folder/"separate.mp4" not in paths:raise ValueError("Check detached files")
+        layout=layout.replace("<footer>",'<p><a href="separate.mp4">Возница и пустая колесница в движении</a>'
+                              '<a href="separate24.png">Вид сзади</a><a href="separate00.png">Вид сбоку</a></p>\n<footer>')
     page=layout.replace("%%SCORES%%",json.dumps(dataset,ensure_ascii=False,separators=(",",":")))
     index=folder/"index.html"
     index.write_text(page,encoding="utf-8")

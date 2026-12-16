@@ -79,6 +79,10 @@ def page(folder,movie):
         files.extend(dest/p for p in proof["files"] if p!="colour.json" and p not in info["files"])
     links='<a href="index.html">Сравнение цвета</a>'
     if (folder/"overview.json").is_file():links+='<a href="overview.mp4">Все три в движении</a>'
+    if (folder/"separate.json").is_file():
+        from refine_detach_gallery import entries
+        files.extend(entries(folder,movie))
+        for row in rows:row["separate"]=True
     text=HTML.replace("%%OVERVIEW%%",links).replace("%%UNITS%%",json.dumps(rows,ensure_ascii=False))
     text=text.replace("%%MODES%%",json.dumps(MODES,ensure_ascii=False))
     path=folder/"parts.html"

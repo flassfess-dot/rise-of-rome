@@ -91,6 +91,7 @@ figcaption{padding:10px 8px;text-align:center;color:#b1ccdf;font-weight:600}figu
 input{flex:1;accent-color:#7ee7d6;min-width:100px}video{display:block;width:100%;margin:12px auto;border-radius:10px}
 p{color:#b4c6d6}b{color:#fafafa}#stat{border-left:3px solid #6fa7d6;padding-left:13px;font-variant-numeric:tabular-nums}
 small{color:#91acbf}button:focus-visible,a:focus-visible{outline:2px solid #ffc981;outline-offset:3px}
+#separate[hidden],#shadow[hidden]{display:none}#separate a{margin-right:15px}
 #key{display:inline-block;width:90px;font-variant-numeric:tabular-nums}
 @media(max-width:680px){button{font-size:14px;padding:7px 10px}header a{margin:0 12px 0 0}.pair{flex-flow:column}canvas{max-width:430px;margin:auto}}
 </style></head>
@@ -98,9 +99,13 @@ small{color:#91acbf}button:focus-visible,a:focus-visible{outline:2px solid #ffc9
 <header><h1>Колесницы</h1><div>%%OVERVIEW%%<a id="glb">Модель GLB</a><a id="mp4">Крупный план</a><a id="proof">Проверки</a></div></header>
 <nav id="units" aria-label="Выбор колесницы"></nav>
 <p id="stat"></p>
+<div id="separate" hidden>
+<nav><a id="cart" download>Колесница без возницы · GLB</a><a id="driver" download>Возница · GLB</a><a id="paired">Движение отдельных моделей</a></nav>
+<p>Для раздельного импорта оба файла используют одинаковые координаты и фазы. У каждого своя копия скелета. В файле пустой колесницы дерево продолжено под ступнями. В полной сборке тени на полу сохранены.</p>
+</div>
 <h2>Детали в 32 ракурсах</h2>
 <p>Перетащите изображение в сторону или выберите ракурс ползунком. Сравните спрайт с целой моделью, скройте возницу или оставьте одну деталь. В режиме «Расхождения» видно, где силуэты расходятся.</p>
-<div class="row"><nav id="filter" aria-label="Видимые части"></nav><button id="zoom" aria-pressed="false">Увеличить</button></div>
+<div class="row"><nav id="filter" aria-label="Видимые части"></nav><button id="zoom" aria-pressed="false">Увеличить</button><button id="shadow" aria-pressed="false" hidden>Тени от ног</button></div>
 <div class="pair"><figure><figcaption>Оригинал · фаза 06 из 45</figcaption><canvas width="432" height="432" id="original"></canvas></figure>
 <figure><figcaption id="title"></figcaption><canvas width="432" height="432" id="model"></canvas></figure></div>
 <div class="row"><button id="back" aria-label="Предыдущий ракурс">←</button><input id="dial" aria-label="Ракурс" type="range" min="0" max="31" value="8"><button id="next" aria-label="Следующий ракурс">→</button><b id="key"></b></div>
@@ -116,10 +121,10 @@ small{color:#91acbf}button:focus-visible,a:focus-visible{outline:2px solid #ffc9
 <div class="row"><button id="repeat" aria-pressed="false">Повторять выбранный ракурс</button><button id="slow" aria-pressed="false">Скорость ×0,5</button></div>
 <h2>Что проверено</h2>
 <p>Совпадение силуэта считаем по площади пересечения и объединения масок. Берём среднее по 32 ракурсам и 45 фазам. Этот показатель не оценивает цвет или устройство кузова. На видео показаны восемь направлений, по три секунды на каждое.</p>
-<p>В Blender проверены все 45 фаз и переход к началу цикла, включая опору обеих стоп на полигоны пола. Проверка движения базовой модели охватывает 5 760 положений. Скрытые участки одежды, ног и внутренней стороны кузова восстановлены приблизительно. Модели сохранены отдельно от основной подборки.</p>
+<p>В Blender проверены все 45 фаз и переход к началу цикла, включая опору обеих стоп на полигоны пола. Проверка движения базовой модели охватывает 5 760 положений. Скрытые участки одежды, ног и внутренней стороны кузова восстановлены приблизительно. Степень совпадения посчитана для полной модели с возницей.</p>
 </main><script>
 const units=%%UNITS%%,modes=%%MODES%%,el=id=>document.getElementById(id);
-let unit=0,mode=1,direction=8,block=3,loop=false,zoom=false;
+let unit=0,mode=1,direction=8,block=3,loop=false,zoom=false,shadow=false;
 const film=el('film'),images=new Map(),num=n=>String(n).padStart(2,'0');
 const fmt=x=>(x*100).toFixed(2).replace('.',',')+'%';
 function switcher(where,items,choose) {
@@ -130,7 +135,8 @@ function switcher(where,items,choose) {
 }
 function active(name,idx){[...el(name).children].forEach((b,j)=>b.setAttribute('aria-pressed',j===idx))}
 function draw(name,idx) {
-  const file=units[unit].name+'/turn'+idx+'.webp',c=el(name),ctx=c.getContext('2d');
+  const source=units[unit].separate&&(idx===3||(!shadow&&(idx===2||idx===5)))?'piece':'turn';
+  const file=units[unit].name+'/'+source+idx+'.webp',c=el(name),ctx=c.getContext('2d');
   if(!images.has(file)){
     const img=new Image();images.set(file,img);
     img.onload=paint;img.src=file
@@ -144,6 +150,8 @@ function paint(){
   draw('original',0);draw('model',mode);el('title').textContent=modes[mode]+' · D'+num(direction);
   el('key').textContent='D'+num(direction)+' / 32';el('dial').value=direction;active('filter',mode-1);
   el('issues').hidden=mode!==7;
+  el('shadow').hidden=!units[unit].separate||(mode!==2&&mode!==5);
+  if(!el('shadow').hidden)el('title').textContent+=shadow?' · с тенью':' · чистый настил';
   if(mode===7){
     const row=units[unit].errors[direction];
     el('detail').textContent='D'+num(direction)+' · Среднее совпадение '+fmt(row.score)+'. В среднем на кадр не хватает '+row.missing+' пикс. За контуром остаётся '+row.extra+' пикс. Из них '+row.top+' пикс. даёт '+row.part+'.'
@@ -153,6 +161,11 @@ function rotate(n){direction=((n%32)+32)%32;paint()}
 function choose(i){
   film.pause();unit=i;images.clear();const r=units[i];
   active('units',i);el('glb').href=r.name+'/assembly.glb';el('proof').href=r.name+'/verified.json';
+  el('separate').hidden=!r.separate;
+  if(r.separate){
+    el('cart').href=r.name+'/cart.glb';el('driver').href=r.name+'/driver.glb';
+    el('paired').href='separate.mp4'
+  }
   el('mp4').href=r.name+'/compare.mp4';film.poster=r.name+'/D08.png';film.src=r.name+'/compare.mp4';
   block=0;el('repeat').setAttribute('aria-pressed',loop=false);el('slow').setAttribute('aria-pressed',false);
   film.playbackRate=1;active('jump',block);
@@ -166,6 +179,7 @@ switcher('filter',modes.slice(1),i=>{mode=i+1;paint()});
 switcher('jump',units[0].views.map(d=>'D'+num(d)),i=>{
   block=i;active('jump',i);rotate(units[unit].views[i]);film.currentTime=i*3;film.play().catch(()=>{})
 });
+el('shadow').onclick=()=>{shadow=!shadow;el('shadow').setAttribute('aria-pressed',shadow);paint()};
 el('zoom').onclick=()=>{zoom=!zoom;el('zoom').setAttribute('aria-pressed',zoom);paint()};
 el('dial').oninput=e=>rotate(+e.target.value);el('back').onclick=()=>rotate(direction-1);el('next').onclick=()=>rotate(direction+1);
 for(const c of document.querySelectorAll('canvas')){
