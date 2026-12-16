@@ -88,6 +88,15 @@ def check(src,dest,ms):
                 or len(np.unique(sockets))!=sockets.size):
             raise ValueError("Check stay ends")
         seat_faces=[faces[names.index(key)] for key in ("Horse","Handrail")]
+    if "overhang" in standing:
+        with np.load(src/"standing.npz") as pack:
+            tags=pack["roles"]
+        deck_mesh=faces[names.index("Wooden floor")]
+        underside=v[tags=="Deck",2].min()/scale
+        contact=np.flatnonzero((tags=="Frame")&(v[:,1]/scale>81.)&
+                               (np.abs(v[:,2]/scale-underside+.15)<1.e-5))
+        if contact.shape!=(4,) or not np.all(labels[contact]==names.index("Wooden frame")):
+            raise ValueError("Rear timber seats")
     if "posts" in standing:
         from refine_posts import layout
         with np.load(src/"standing.npz") as pack:
@@ -136,6 +145,11 @@ def check(src,dest,ms):
                     ends.append(min(tree.find_nearest(p[q])[3] for q in side)/scale)
             if not 0.<min(ends)<=max(ends)<1.:raise ValueError(f"Loose stay at {i}: {ends}")
             output[-1]["stay_distance_px"]=ends
+        if "overhang" in standing:
+            tree=BVHTree.FromPolygons(pts,deck_mesh,all_triangles=True)
+            seat=[tree.find_nearest(p[q])[3]/scale for q in contact]
+            if max(abs(x-.15) for x in seat)>.002:raise ValueError(f"Loose timber at {i}: {seat}")
+            output[-1]["beam_distance_px"]=seat
         if "posts" in standing:
             distances=[]
             for tri,groups in [(supports,fittings),(timber,feet)]:

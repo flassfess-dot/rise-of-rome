@@ -28,11 +28,12 @@ from refine_impact import sweep
 from refine_cabin_color import paint_interior,separate_colours
 
 
-def run(unit,parent,version,coach=False,fit=None,harness=None,trace=None,finish=None,local=None,stance=None,joinery=None,braces=None,posts=None):
+def run(unit,parent,version,coach=False,fit=None,harness=None,trace=None,finish=None,local=None,stance=None,joinery=None,braces=None,posts=None,overhang=None):
     if posts and not braces:raise ValueError("Check fitted stays first")
     if braces and not joinery:raise ValueError("Check fitted shafts and handrail first")
     if joinery and (unit.name!="chariot_archer" or not stance or not local):raise ValueError("Fit the archer first")
     crew=bool(stance and unit.name in ("chariot","scythed_chariot"))
+    if overhang and not crew:raise ValueError("Fit the high-sided cart and its standing driver first")
     if crew and (not harness or trace):raise ValueError("Check high-sided chassis")
     if stance and not (crew or local):raise ValueError("Build the fitted compartment first")
     if local and not finish:raise ValueError("Build the raised shell first")
@@ -141,6 +142,11 @@ def run(unit,parent,version,coach=False,fit=None,harness=None,trace=None,finish=
         from refine_stance import apply as apply_stance
         reference_body=body
         body,points,posture=apply_stance(output_folder(stance,name),body,rig,adjusted,points,tags,sole,j,scale)
+        if overhang:
+            from refine_overhang import apply as apply_overhang
+            reference_body=body
+            body,points,platform=apply_overhang(output_folder(overhang,name),body,rig,adjusted,points,tags,sole)
+            tick(("platform",platform))
         checked,poses,bounds=guard(body,rig,adjusted,tick,gradual=True)
         if not np.array_equal(checked,adjusted) or np.max(abs(poses-points))>.001:
             raise ValueError("Unexpected change to the inherited animation")
@@ -216,6 +222,7 @@ def run(unit,parent,version,coach=False,fit=None,harness=None,trace=None,finish=
     if fit is not None:info["fit"]=calibration
     if harness:info["hitch"]=junction
     if crew:info["stance"]=posture
+    if overhang:info["overhang"]=platform
     if trace:info["trace"]=stroke
     if finish:info["finish"]=coachwork
     if braces:info["braces"]=stays
@@ -249,6 +256,9 @@ def run(unit,parent,version,coach=False,fit=None,harness=None,trace=None,finish=
                                                 body,rig,adjusted,tags,scale,
                                                 output_folder(stance,name) if stance else None,sole)
         tick(("registered finish",tile["finish"]))
+    elif overhang:
+        from refine_overhang import export
+        tex,tile,settings=export(output_folder(overhang,name),base,reference_body,body,rig,adjusted,scale)
     elif crew:
         from refine_crew import export_crew
         tex,tile,settings=export_crew(output_folder(stance,name),seq,base,reference_body,
@@ -319,6 +329,7 @@ if __name__=="__main__":
     parser.add_argument("--joinery",help="Reprofile shafts, braces, timbers and trim on a checked standing cart")
     parser.add_argument("--braces",help="Fit both articulated front stays to the checked joinery")
     parser.add_argument("--posts",help="Taper both pairs of supports and seat the fittings on a checked cart")
+    parser.add_argument("--overhang",help="Refit rear timbers and deck after verifying the standing pose")
     args=parser.parse_args()
     version,name=args.case.split("/")
     device=os.environ.get("CUDA_VISIBLE_DEVICES")
@@ -326,4 +337,4 @@ if __name__=="__main__":
     if device is None:os.environ.pop("CUDA_VISIBLE_DEVICES",None)
     else:os.environ["CUDA_VISIBLE_DEVICES"]=device
     torch.set_num_threads(1)
-    run(discover(ASSETS)[name],version,args.version,args.coach,args.fit,args.harness,args.trace,args.finish,args.local,args.stance,args.joinery,args.braces,args.posts)
+    run(discover(ASSETS)[name],version,args.version,args.coach,args.fit,args.harness,args.trace,args.finish,args.local,args.stance,args.joinery,args.braces,args.posts,args.overhang)
