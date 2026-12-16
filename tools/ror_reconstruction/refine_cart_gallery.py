@@ -1,6 +1,7 @@
 """Local stills and video review of the unmodified exports at registered camera angles."""
 import argparse
 import json
+from pathlib import Path
 
 import numpy as np
 from PIL import Image
@@ -260,6 +261,24 @@ def gallery(out):
                 or len(wheels["shots"])!=3 or min(wheels["changed_pixels"])<100):
             raise ValueError("Check lighting demonstration")
         overview+='<a href="wheels.png">Колёса в Blender</a>'
+    if (directory/"angles.json").is_file():
+        angles=json.loads((directory/"angles.json").read_bytes())
+        proof=json.loads((directory/"chariot_archer"/"verified.json").read_bytes())
+        if (angles["sources"]!=[proof["structure"]["finish"]["source"],proof["motion"]["glb"]]
+                or angles["frames"]!=2880 or angles["views"]!=32 or angles["period"]!=45
+                or set(angles["files"])!={"angles.mp4","angles.csv"}):
+            raise ValueError("Check full video")
+        for file,digest in angles["files"].items():
+            if sha(directory/file)!=digest:raise ValueError(f"{file} changed")
+        values=np.asarray(angles["values"],float)
+        if (values.shape!=(32,45,2,3) or not np.isfinite(values).all()
+                or abs(values[:,:,1,0].mean()-proof["current"]["mean"])>1.e-7
+                or abs(values[:,:,0,0].mean()-proof["previous"]["mean"])>1.e-7):
+            raise ValueError("Check frame metrics")
+        template=Path(__file__).with_name("cart_angles.html").read_text(encoding="utf-8")
+        page=template.replace("%%SCORES%%",json.dumps(values.tolist(),separators=(",",":")))
+        (directory/"angles.html").write_text(page,encoding="utf-8")
+        overview+='<a href="angles.html">Лучник · 32 ракурса</a>'
     text=HTML.replace("%%OVERVIEW%%",overview).replace("%%UNITS%%",json.dumps(records,ensure_ascii=False)).replace("%%MODES%%",json.dumps(MODES,ensure_ascii=False))
     (directory/"index.html").write_text(text,encoding="utf-8")
     print(directory/"index.html",flush=True)

@@ -28,7 +28,8 @@ from refine_impact import sweep
 from refine_cabin_color import paint_interior,separate_colours
 
 
-def run(unit,parent,version,coach=False,fit=None,harness=None,trace=None,finish=None):
+def run(unit,parent,version,coach=False,fit=None,harness=None,trace=None,finish=None,local=None):
+    if local and not finish:raise ValueError("Build the raised shell first")
     if finish and not trace:raise ValueError("Build the complete standing archer before refining the body")
     if trace and not harness:raise ValueError("Build the checked hitch before adding fine details")
     if harness and not fit:raise ValueError("Fit the frame before installing the harness")
@@ -149,6 +150,11 @@ def run(unit,parent,version,coach=False,fit=None,harness=None,trace=None,finish=
         torch.cuda.empty_cache()
         body,rig,adjusted,points,tags,coachwork=apply(
             output_folder(finish,name),before,rig,adjusted,points,tags,k,scale)
+        if local:
+            from refine_cart_local import verify_local
+            folder=output_folder(local,name)
+            verify_local(folder,body,points,tags)
+            body,points,coachwork["local"]=apply_fit(folder,body,rig,adjusted,points,tags,j,k,scale)
         n=coachwork["vertices"]
         inside,sole,floor=(np.pad(a,(0,n)) for a in (inside,sole,floor))
         used=np.r_[used,np.arange(n)+used[-1]+1]
@@ -251,6 +257,7 @@ if __name__=="__main__":
     parser.add_argument("--harness",help="Rebuild the hitch on this verified fitted cart")
     parser.add_argument("--trace",help="Measured narrow detail on the checked figure")
     parser.add_argument("--finish",help="Checked standing figure with unchanged animation and hitch")
+    parser.add_argument("--local",help="Refine the complete shell with the frame-wise objective")
     args=parser.parse_args()
     version,name=args.case.split("/")
     device=os.environ.get("CUDA_VISIBLE_DEVICES")
@@ -258,4 +265,4 @@ if __name__=="__main__":
     if device is None:os.environ.pop("CUDA_VISIBLE_DEVICES",None)
     else:os.environ["CUDA_VISIBLE_DEVICES"]=device
     torch.set_num_threads(1)
-    run(discover(ASSETS)[name],version,args.version,args.coach,args.fit,args.harness,args.trace,args.finish)
+    run(discover(ASSETS)[name],version,args.version,args.coach,args.fit,args.harness,args.trace,args.finish,args.local)

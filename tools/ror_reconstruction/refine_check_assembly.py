@@ -93,6 +93,24 @@ def check_finish(src,previous,meta,assembly,rig,raw,pack):
         faces=np.load(previous/"surface.npz")["f"]
         model=trimesh.Trimesh(base,faces,process=False)
         body,skin,shape,actual,tags=build(model,old,ref["shape"],ref["points"],parts["roles"])
+        original_change=np.flatnonzero(np.any(body.vertices[:len(base)]!=base,axis=1))
+        if "local" in stat:
+            from refine_cart_local import verify_local,read_scores
+            from refine_cart_fit import fitted_body
+            report=stat["local"]
+            folder=output_folder(report["version"],src.name)
+            selected,offset,first=verify_local(folder,body,actual,tags)
+            fit=read(folder/"fit.json")
+            assert all(report[k]==fit[k] for k in ("source","hash","evidence","before","after"))
+            assert report["vertices"]==len(selected) and 0<report["offset_px"]<12.
+            body=fitted_body(body,tags,selected,body.vertices[selected],offset)
+            actual[:,selected]+=offset
+            scores=read_scores(src)
+            initial=read_scores(first)
+            assert np.min(scores-read_scores(previous))>0.
+            assert np.min((scores-initial).mean(1))>0. and scores.min()>initial.min()
+            with np.load(folder/"fit.npz") as fit_values:
+                assert np.max(abs(fit_values["estimated"]-scores))<.001
         assert np.array_equal(body.vertices,raw["base"]) and np.array_equal(body.faces,np.load(src/"surface.npz")["f"])
         assert body.body_count==model.body_count+stat["beams"] and stat["beams"]==4
         assert np.array_equal(pack["roles"],tags) and np.array_equal(pack["index"],parts["index"])
@@ -102,10 +120,12 @@ def check_finish(src,previous,meta,assembly,rig,raw,pack):
         assert np.array_equal(actual,raw["points"])
         assert all(np.array_equal(getattr(rig,key),v) for key,v in vars(skin).items())
         changed=np.flatnonzero(np.any(body.vertices[:len(base)]!=base,axis=1))
-        assert set(tags[changed])=={"Body","Rail","Trim"} and len(changed)==stat["changed"]
+        assert set(tags[original_change])=={"Body","Rail","Trim"} and len(original_change)==stat["changed"]
+        assert set(tags[changed])<={"Body","Rail","Trim","Frame","Upright"}
         assert stat["added_faces"]==len(body.faces)-len(faces)>0 and stat["vertices"]==len(tags)-len(base)>0
         assert np.all(tags[len(base):]=="Frame")
         keep=np.setdiff1d(np.arange(len(base)),changed)
+        if "local" in stat:keep=np.setdiff1d(keep,selected)
         assert np.array_equal(raw["points"][:,keep],ref["points"][:,keep])
         t=meta["tile"]["finish"]
         assert t["views"]==32 and t["phases"]==45 and t["rays"]>0 and t["texels"]>0

@@ -1626,3 +1626,64 @@ python refine_coach_light.py style_v703 inspection_v705
 python refine_cart_overview.py tow_v670 parts_v704 --archer style_v703
 python refine_cart_gallery.py parts_v704 style_v703/chariot_archer --index
 ```
+
+### Проверка каждой фазы при подгонке кузова
+
+Среднее по всем кадрам может скрыть регрессии в одном направлении.
+Для лучника сравнивайте форму и с моделью до перестройки короба, и
+с первым вариантом после неё. Следующие команды продолжают предыдущий
+пример. Для первого приближения используются также промежуточные
+моменты, заданные в долях 1/128 фазы.
+
+```powershell
+python refine_cart_views.py style_v703 measure_v710 chariot_archer
+python refine_cart_fit.py style_v703 measure_v710 test_v710 chariot_archer --steps 160 --rate .31 --between 224 1592 2704 3844 5220
+python refine_cart_local.py style_v703 measure_v710 test_v710 balanced_v718
+python refine_occupant.py passages_v527/chariot_archer --coach --fit refine_v653 --harness coach_v656 --trace trace_v679 --finish detail_v682 --local balanced_v718 --version balanced_v719
+python refine_motion.py --limit 0 --compare tuned658 balanced_v719/chariot_archer
+python refine_assembly.py balanced_v719/chariot_archer --version parts_v720 --compare detail_v682
+python refine_check_assembly.py balanced_v719 parts_v720 chariot_archer --compare detail_v682
+python refine_trace_review.py balanced_v719 trace_v679 inspection_v720 --coach
+python refine_coach_light.py balanced_v719 inspection_v720
+```
+
+* `refine_cart_local.py` отдельно хранит закрытые поверхности для
+  каждой из 45 поз и 32 камер. Он перебирает плавные симметричные
+  изменения формы стоек, пояса, боковин и четырёх нижних балок.
+  Для каждого варианта заново считается видимый силуэт. Во всех камерах
+  и фазах используется одна сетка с одними и теми же размерами.
+* Любой новый вариант должен пройти проверку параметров, треугольников
+  и контактов. После экспорта сравните фактические кадры с прогнозом.
+  В этом эксперименте требуется улучшение каждого кадра по сравнению
+  с `detail_v682`. Для `style_v703` проверяются средние по каждому
+  ракурсу и худший кадр всего цикла. Общий балл и минимальное совпадение
+  описывают силуэт. Для оценки текстур отдельно смотрите ошибку цвета,
+  видео и световую пробу.
+* Проверяйте заметные отверстия по альфа-каналу спрайтов в соседних
+  ракурсах и во всех фазах. Например, у лошади в D24 рядом с попоной
+  оригинал действительно прозрачен. Заполнение этого участка мешает
+  передать зазор и ухудшает совпадение.
+
+### Покадровый проигрыватель для всех 32 направлений
+
+```powershell
+python refine_cart_angles.py balanced_v719 inspection_v720
+```
+
+Команда сохраняет `angles.mp4`, `angles.csv` и `angles.json` в
+`inspection_v720/chariot_archer`. Скопируйте эти три файла в корень
+галереи вместе с материалами крупного плана и световой проверки.
+Добавьте проверенные каталоги остальных двух колесниц. Подготовьте
+новые ракурсы при первом запуске галереи и соберите страницу.
+
+```powershell
+python refine_cart_overview.py tow_v670 parts_v720 --archer balanced_v719
+python refine_cart_gallery.py parts_v720 balanced_v719/chariot_archer --index
+```
+
+Откройте `angles.html` из распакованного архива. Ракурсы в ролике
+расположены по порядку от D00 до D31. На каждый отведено три секунды,
+на каждую фазу два видеокадра. Проигрыватель сохраняет фазу при смене
+ракурса, поддерживает покадровую прокрутку и переход к худшему кадру.
+В CSV записаны результаты до видеосжатия. Они проверяются повторным
+рендером обеих моделей перед записью видео.
