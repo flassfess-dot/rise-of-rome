@@ -22,7 +22,7 @@ class Kernels:
             if err:
                 raise RuntimeError(f"CUDA compiler error {err}")
         program=ptr()
-        code=Path(__file__).with_name("refine_raster.cu").read_bytes()
+        code=Path(__file__).with_name("refine_raster.cu").read_bytes()+Path(__file__).with_name("refine_constraints.cu").read_bytes()
         check(rtc.nvrtcCreateProgram(ct.byref(program),code,b"refine.cu",0,None,None))
         try:
             major,minor=torch.cuda.get_device_capability()
@@ -42,7 +42,7 @@ class Kernels:
         self.module=ptr()
         self.check(self.driver.cuModuleLoadData(ct.byref(self.module),buf))
         self.functions={}
-        for name in ("project","depth","contour","atlas_coords","index_faces","crossings","distance_rows","distance_cols","ray_conflict","coverage_changes"):
+        for name in ("project","depth","contour","atlas_coords","index_faces","crossings","distance_rows","distance_cols","ray_conflict","coverage_changes","fit_metric"):
             func=ptr()
             self.check(self.driver.cuModuleGetFunction(ct.byref(func),self.module,name.encode()))
             self.functions[name]=func

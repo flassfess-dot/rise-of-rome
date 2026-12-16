@@ -19,6 +19,19 @@ def triangle_ratios(old,new,faces,edges):
     return ratio,length
 
 
+def soften(faces,mask,steps):
+    """Fall back locally, feathering the edge of the restored region."""
+    weights=torch.ones(len(mask),device=mask.device)
+    weights[mask]=0.
+    reach=mask.clone()
+    for i in range(1,steps):
+        new=faces[reach[faces].any(1)].flatten().unique()
+        new=new[~reach[new]]
+        weights[new]=i/steps
+        reach[new]=True
+    return weights
+
+
 def project_shape(shapes,field,base,weights,mesh_v,new,bad_faces,bad_edges):
     """Project local signed-area and edge violations onto the active controls."""
     num,n=shapes.shape[:2]
@@ -74,7 +87,7 @@ def project_shape(shapes,field,base,weights,mesh_v,new,bad_faces,bad_edges):
 
 
 @torch.no_grad()
-def guard(mesh,skin,delta,tick,samples=16,gradual=False,locked=None,reference=None):
+def guard(mesh,skin,delta,tick,samples=16,gradual=False,locked=None,reference=None,pinned=None):
     if samples!=16 or len(delta)>24:raise ValueError("Invalid corrective precision")
     k=Kernels()
     field=affine(skin,samples)
@@ -94,9 +107,15 @@ def guard(mesh,skin,delta,tick,samples=16,gradual=False,locked=None,reference=No
     shapes*=torch.clamp(cap[None,:,None]/shapes.norm(dim=2,keepdim=True).clamp_min(.001),max=1.)
     anchor=None if reference is None else gpu(reference)
     if anchor is not None and (not gradual or anchor.shape!=shapes.shape):raise ValueError("Check reference controls")
+    if pinned is not None:
+        if anchor is None or locked is not None or len(pinned)!=len(v):
+            raise ValueError("Pinned controls require an aligned reference")
+        pinned=gpu(pinned,torch.bool)
     faded=torch.zeros(len(v),device=v.device)
     history=[]
     for it in range(36 if gradual else 10):
+        if pinned is not None:
+            shapes[:,pinned]=anchor[:,pinned]
         xyz=poses(field,base,weights,shapes)
         pairs=detect(k,xyz.contiguous(),f)
         bad=torch.zeros(len(v),device=v.device,dtype=torch.bool)
@@ -148,6 +167,11 @@ def guard(mesh,skin,delta,tick,samples=16,gradual=False,locked=None,reference=No
             shapes*=torch.clamp(cap[None,:,None]/shapes.norm(dim=2,keepdim=True).clamp_min(.001),max=1.)
             continue
         if anchor is not None:
+            if pinned is not None:
+                factor=soften(faces,bad,4 if it<21 else 8)
+                delta=shapes-anchor
+                shapes.copy_(anchor+delta*factor[None,:,None])
+                continue
             shapes[:,bad]=anchor[:,bad]
             continue
         radius=bad.clone()

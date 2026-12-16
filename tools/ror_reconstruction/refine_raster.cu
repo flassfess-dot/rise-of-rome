@@ -50,7 +50,8 @@ extern "C" __global__ void contour(const P* uv,const int* edges,const float* cam
     uv+=j*n;zbuf+=j*s*s;sdf+=j*s*s;edges+=4*i;grad+=blockIdx.z*n;
     P a=uv[edges[0]],b=uv[edges[1]],e=b-a;
     float first=cross2(e,uv[edges[2]]-a),second=cross2(e,uv[edges[3]]-a);
-    if(first*second>=0.f)return;
+    // The opposite vertices of an outline edge lie on the same side in projection.
+    if(first*second<=0.f)return;
     float len=sqrtf(e.x*e.x+e.y*e.y);
     if(len<.01f)return;
     // Both opposite vertices project on the interior side of this edge.
