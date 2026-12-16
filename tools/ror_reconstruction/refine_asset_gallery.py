@@ -101,10 +101,39 @@ def record(directory,entry,digest):
     return dict(**summary,values=values.tolist()),summary,iou,a
 
 
-def build(label,out,subset):
+def reuse_directory(edition):
+    """Check the parent edition once. Reuse its WebP pages only for byte-identical models."""
+    folder=output_folder(edition,"index").parent
+    old=json.loads((folder/"index.json").read_bytes())
+    src,rows=entries(old["label"])
+    if old["source"]!=sha(src) or any(sha(folder/f)!=h for f,h in old["files"].items()):
+        raise ValueError("Earlier index changed")
+    by_name={q["name"]:q for q in old["units"]}
+    if len(by_name)!=len(rows):raise ValueError("Earlier batch incomplete")
+    return folder,old["source"],by_name
+
+
+def resolve(directory,row,digest,cache=None):
+    if (directory/row[0]/"audit.json").is_file() or cache is None:
+        return record(directory,row,digest)
+    folder,prior,units=cache
+    name=row[0]
+    meta=units[name]
+    if "pages" in meta:
+        folder=output_folder(meta["pages"],name).parent
+        prior=meta["manifest"]
+    report=folder/name/"audit.json"
+    if sha(report)!=meta["audit"]:raise ValueError("Earlier audit changed")
+    result=record(folder,row,prior)
+    for data in result[:2]:data.update(pages=folder.name,manifest=prior)
+    return result
+
+
+def build(label,out,subset,reuse=None):
     src,rows=entries(label)
     digest=sha(src)
     directory=output_folder(out,"index").parent
+    cache=reuse_directory(reuse) if reuse else None
     if subset:
         if set(subset)-set(row[0] for row in rows):raise ValueError("Unknown unit")
         rows=[row for row in rows if row[0] in subset]
@@ -119,7 +148,7 @@ def build(label,out,subset):
         writer.writerow(["Модель","Имя","Ракурс","Фаза","Силуэт, %","Ошибка RGB","Общие пиксели","Недостаёт",
                          "Лишние","Недостаёт и противоречат 3+ видам","Недостаёт и противоречат 6+ видам"])
         for row in rows:
-            entry,stat,iou,a=record(directory,row,digest)
+            entry,stat,iou,a=resolve(directory,row,digest,cache)
             full.append(entry)
             brief.append(stat)
             for d,p in np.ndindex(iou.shape):
@@ -144,6 +173,7 @@ if __name__=="__main__":
     parser.add_argument("label")
     parser.add_argument("out")
     parser.add_argument("--preview",nargs="+")
+    parser.add_argument("--reuse",help="Reference the verified, unchanged units of an earlier gallery")
     args=parser.parse_args()
     throttle(1)
-    build(args.label,args.out,args.preview)
+    build(args.label,args.out,args.preview,args.reuse)

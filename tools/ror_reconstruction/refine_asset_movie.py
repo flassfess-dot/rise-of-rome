@@ -85,7 +85,7 @@ def film(out,preview=False):
     frames=0
     with subprocess.Popen(cmd,stdin=subprocess.PIPE,env=encoder_environment()) as stream:
         for i,row in enumerate(rows):
-            folder=base/row["name"]
+            folder=output_folder(row.get("pages",out),row["name"])
             if sha(folder/"audit.json")!=row["audit"]:raise ValueError("Check surface audit")
             d,p=row["worst"]
             view=json.loads((folder/"audit.json").read_bytes())["views"][d]

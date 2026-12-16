@@ -58,11 +58,10 @@ def package(edition):
                 or np.sum(values[:,:,2]<values[:,:,1])!=scores["improved"]):
             raise ValueError("Check colour scores")
         if movie.get("compare"):
-            from refine_cart_angles import read
-            _,earlier,source=stage(movie["compare"],name)
-            if source["parts"]["output"]!=movie["sources"][name][0]:
+            from refine_cart_palette_review import previous
+            _,before,source,_=previous(movie["compare"],name)
+            if source!=movie["sources"][name][0]:
                 raise ValueError("Incorrect comparison edition")
-            before=read(earlier)
             values[:,:,1]=before[:,:,2]
             comparison=src/"comparison.csv"
             with comparison.open("w",encoding="utf-8-sig",newline="") as stream:
@@ -88,6 +87,17 @@ def package(edition):
             raise ValueError("Check full-unit overview")
         layout=layout.replace('<nav><a href="materials.mp4">','<nav><a href="overview.mp4">Модели целиком</a><a href="materials.mp4">')
         paths.extend([folder/"overview.json",folder/"overview.mp4",folder/"overview.png"])
+    archer=folder/"chariot_archer"
+    if (archer/"joinery.json").is_file():
+        detail=json.loads((archer/"joinery.json").read_bytes())
+        if (detail["inputs"]!=movie["sources"]["chariot_archer"]
+                or set(detail["files"])!={"joinery.mp4","joinery.csv",*(f"sample{d:02}.png" for d in views)}
+                or any(sha(archer/p)!=h for p,h in detail["files"].items())):
+            raise ValueError("Check close-up comparison")
+        paths.append(archer/"joinery.json")
+        paths.extend(archer/p for p in detail["files"])
+        layout=layout.replace('<a href="materials.mp4">',
+            '<a href="chariot_archer/joinery.mp4">Лучник крупно</a><a href="materials.mp4">')
     page=layout.replace("%%SCORES%%",json.dumps(dataset,ensure_ascii=False,separators=(",",":")))
     index=folder/"index.html"
     index.write_text(page,encoding="utf-8")

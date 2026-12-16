@@ -130,7 +130,7 @@ def compare_samples(tile,candidate,rays):
     return matrix
 
 
-def export(previous,output,name):
+def export(previous,output,name,detail=False):
     import json,csv
     from night_worker import sha,save,VALIDATOR
     from night_review import playback
@@ -149,10 +149,11 @@ def export(previous,output,name):
     rays,start=observations(seq,Kernels(),track,parts)
     codes=chart(kind,f,uv,len(tex),start)
     tile=tex[start:,start:]
-    train=(rays[:,6].astype(int)%4)!=3
-    cv=fit(tile,codes,rays[train])
-    fitted=fit(tile,codes,rays)
-    held=np.arange(3,32,4)
+    first=2 if detail else 3
+    train=(rays[:,6].astype(int)%4)!=first
+    cv=fit(tile,codes,rays[train],detail)
+    fitted=fit(tile,codes,rays,detail)
+    held=np.arange(first,32,4)
     check=compare_samples(tile,cv,rays)[held]
     broad=compare_samples(tile,fitted,rays)
     if check[:,0].mean()<=check[:,1].mean() or not (broad[:,0]>broad[:,1]).all():
@@ -187,14 +188,15 @@ def export(previous,output,name):
          source=sha(folder/"assembly.glb"),geometry=sha(src/"walk.glb"),period=seq.period,views=32,
          rigid_samples=int(np.rint(rays[:,5].astype(float).sum()*seq.period)),groups=len(rays),
          start=start,roles=sorted(np.unique(codes).tolist()),changed=int(np.any(after!=tex,axis=2).sum()),
-         held_directions=held.tolist(),held=check.tolist(),fit=broad.tolist(),
+         detail=detail,held_directions=held.tolist(),held=check.tolist(),fit=broad.tolist(),
          untouched_buffers=buffers,joints=checks["assembly"]["joints"],parts=checks["assembly"]["nodes"],
          files={p.name:sha(p) for p in (file,table,destination/"validation.json")}))
 
 
-def fit(tile,codes,rays):
-    from refine_cart_palette import estimate,levels,apply_balanced
-    observed=estimate(tile,rays,codes)
+def fit(tile,codes,rays,detail=False):
+    from refine_cart_palette import estimate,levels,apply_balanced,preserve_shading
+    observed=estimate(tile,rays,codes,detail=detail)
+    if detail:return preserve_shading(tile,observed,codes,rays)
     return levels(tile,apply_balanced(tile,observed,codes),rays,codes)
 
 
@@ -206,8 +208,9 @@ if __name__=="__main__":
     parser.add_argument("previous")
     parser.add_argument("output")
     parser.add_argument("names",nargs="*")
+    parser.add_argument("--detail",action="store_true",help="Retain more local contrast on registered woodwork")
     args=parser.parse_args()
     light()
     for name in args.names or UNITS:
         if name not in UNITS:raise ValueError("Check cart family")
-        export(args.previous,args.output,name)
+        export(args.previous,args.output,name,args.detail)

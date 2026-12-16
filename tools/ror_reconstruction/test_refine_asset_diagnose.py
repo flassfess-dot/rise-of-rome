@@ -8,11 +8,37 @@ import numpy as np
 from PIL import Image
 
 from refine_asset_diagnose import COLOURS,classify,measure,pack
-from refine_asset_gallery import validate
+from refine_asset_gallery import validate,resolve
 from refine_asset_movie import cells
 
 
 class MaskTests(unittest.TestCase):
+    def test_changed_units_prefer_their_own_audit(self):
+        with tempfile.TemporaryDirectory() as temp:
+            home=Path(temp)
+            (home/"new"/"unit").mkdir(parents=True)
+            (home/"new"/"unit"/"audit.json").write_text("{}")
+            with patch("refine_asset_gallery.record",return_value=42) as r:
+                self.assertEqual(resolve(home/"new",["unit"],"abc",(None,None,{})),42)
+                r.assert_called_once_with(home/"new",["unit"],"abc")
+
+    def test_unchanged_unit_uses_original_manifest_and_checks_hash(self):
+        from night_worker import sha
+        with tempfile.TemporaryDirectory() as temp:
+            home=Path(temp)
+            (home/"old"/"unit").mkdir(parents=True)
+            audit=home/"old"/"unit"/"audit.json"
+            audit.write_text("{}")
+            cache=home/"old","abcdef",{"unit":{"audit":sha(audit)}}
+            with patch("refine_asset_gallery.record",return_value=({},{},0,0)) as r:
+                record,summary,_,_=resolve(home/"new",["unit"],"abc",cache)
+                r.assert_called_once_with(home/"old",["unit"],"abcdef")
+                self.assertEqual(record,dict(pages="old",manifest="abcdef"))
+                self.assertEqual(record,summary)
+                audit.write_text("changed")
+                with self.assertRaisesRegex(ValueError,"Earlier audit"):
+                    resolve(home/"new",["unit"],"abc",cache)
+
     def test_conflicts_are_also_errors(self):
         a=np.array([[1,1,1,0,0],[1,1,0,0,1]],bool)
         b=np.array([[1,0,0,1,0],[0,0,0,0,1]],bool)

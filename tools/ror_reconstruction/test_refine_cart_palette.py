@@ -8,7 +8,7 @@ import unittest
 import numpy as np
 from PIL import Image
 
-from refine_cart_palette import predict,spread,deck_weights,type_ids
+from refine_cart_palette import predict,spread,deck_weights,type_ids,preserve_shading
 from refine_cart_publish import colour_view,install,pixels,signature
 from rig_gltf import read_glb,save_glb
 
@@ -83,6 +83,18 @@ class CartPaletteTests(unittest.TestCase):
         result=spread(codes,delta,.85)
         np.testing.assert_allclose(result,delta,atol=.0001)
         np.testing.assert_array_equal(type_ids(result[:,2]),[False,True,True])
+
+    def test_shading_preserves_unused_islands(self):
+        old=np.full((4,4,3),[57,35,22],dtype=np.uint8)
+        seen=old.copy()
+        seen[1:,1:]=[131,93,50]
+        labels=np.zeros((4,4),int)
+        labels[1:,1:]=2
+        q=np.array([[.4,.4,131.,93.,50.,1.,0.]])
+        result=preserve_shading(old,seen,labels,q)
+        np.testing.assert_array_equal(result[labels==0],old[labels==0])
+        self.assertTrue(np.all(result[labels!=0,0]>old[labels!=0,0]))
+        self.assertTrue(np.all(result[labels!=0,0]>result[labels!=0,2]))
 
     def test_limited_weight_for_oblique_board_views(self):
         codes=np.array([[1,2],[0,0]])

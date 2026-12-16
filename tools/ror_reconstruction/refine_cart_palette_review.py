@@ -24,10 +24,10 @@ AMBER="#f8c88a"
 ORDER=(0,16,24,8,4,20,12,28,30)
 
 
-def load_item(folder,unit,compare=None):
+def painted(folder,name):
     info=json.loads((folder/"colour.json").read_bytes())
-    original,src,checks=stage(info["previous"],unit.name)
-    if (info["name"]!=unit.name or info["source"]!=checks["parts"]["output"]
+    original,src,checks=stage(info["previous"],name)
+    if (info["name"]!=name or info["source"]!=checks["parts"]["output"]
             or info["geometry"]!=checks["parts"]["source"] or info["rig"]!=checks["source"]
             or set(info["files"])!={"assembly.glb","validation.json","colour.csv"}
             or any(sha(folder/f)!=h for f,h in info["files"].items())):
@@ -41,19 +41,36 @@ def load_item(folder,unit,compare=None):
     scores=np.asarray([r[3:5] for r in rows],float).reshape(32,45,2)
     if not np.allclose(scores.mean((0,1)),[info["scores"][j] for j in ("before","after")]):
         raise ValueError("Check frame metrics")
+    return src,scores,info,pixels(tree,buf)
+
+
+def previous(edition,name):
+    """The earlier version can itself have a separate, verified colour atlas."""
+    from refine_cart_angles import read
+    folder=output_folder(edition,name)
+    if (folder/"colour.json").is_file():
+        source,colour,proof,tex=painted(folder,name)
+        scores=read(source)
+        scores[:,:,2]=colour[:,:,1]
+        return source,scores,proof["files"]["assembly.glb"],tex
+    _,source,proof=stage(edition,name)
+    return source,read(source),proof["parts"]["output"],None
+
+
+def load_item(folder,unit,compare=None):
+    src,scores,info,atlas=painted(folder,unit.name)
     track=playback(src/"walk.glb")
     baseline=track
     info["comparison"]=info["source"]
     if compare:
-        from refine_cart_angles import read
-        _,earlier,old=stage(compare,unit.name)
+        earlier,before,old,tex=previous(compare,unit.name)
         baseline=playback(earlier/"walk.glb")
-        info["comparison"]=old["parts"]["output"]
-        before=read(earlier)
+        if tex is not None:baseline=(*baseline[:3],tex,baseline[4])
+        info["comparison"]=old
         if len(track[0])!=len(baseline[0]) or len(baseline[0])!=45:
             raise ValueError("Different clip lengths")
         scores[:,:,0]=before[:,:,2]
-    return PixelCentre(unit),track,pixels(tree,buf),scores,info,baseline
+    return PixelCentre(unit),track,atlas,scores,info,baseline
 
 
 def field(lib,name,item,d):
@@ -78,7 +95,7 @@ def field(lib,name,item,d):
 def compose(data,d,compare=None):
     canvas=Image.new("RGB",(1920,1080),BG)
     pen=ImageDraw.Draw(canvas)
-    title="Возницы, настил и крашеный кузов" if compare else "Деревянная рама и крашеный кузов"
+    title="Деревянная рама и крашеный кузов"
     pen.text((28,14),title,font=font(31,True),fill=WHITE)
     pen.line((28,60,1892,60),fill="#375168",width=2)
     for i,(tag,ink) in enumerate([("Оригинал",WHITE),("До правки",AMBER),("После правки",GREEN)]):

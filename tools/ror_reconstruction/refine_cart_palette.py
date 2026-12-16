@@ -135,7 +135,7 @@ def deck_weights(rays,codes):
     return weights
 
 
-def estimate(tile,rays,codes):
+def estimate(tile,rays,codes,*,detail=False):
     from refine_color import refine
     pred=predict(tile,rays)
     r,g,b=pred.T
@@ -147,9 +147,10 @@ def estimate(tile,rays,codes):
     copper=(R>1.2*B+4.)
     # Prevent saturated blue from the sides spilling onto wood and shadowed fittings.
     wrong=((blue!=indigo)&(want.max(1)>42.))|(warm&~copper&(want.mean(1)>110.))
-    weights=rays[:,5]*np.where(wrong,.09,1.)*deck_weights(rays,codes)
+    weights=rays[:,5]*np.where(wrong,.19 if detail else .09,1.)*deck_weights(rays,codes)
     full=np.column_stack([rays[:,:5],weights])
     from refine_contours import gpu
+    if detail:return refine(tile.copy(),gpu(full),passes=50,diffusion=.15,anchor=.021,robust_floor=2.7)
     obs=refine(tile.copy(),gpu(full),passes=40,diffusion=.24,anchor=.052,robust_floor=3.5)
     return obs
 
@@ -205,3 +206,16 @@ def levels(base,blended,rays,codes):
             gain=(strength*offset/np.maximum(tone,15.)).clip(-.52,.60)
             result[use]=rgb*(1.+gain[:,None])
     return np.rint(result.clip(0,255)).astype(np.uint8)
+
+
+
+def preserve_shading(tile,obs,codes,rays):
+    """Retain local contrast while limiting the chromatic residual within each material."""
+    base=apply_balanced(tile,obs,codes,.70,.25)
+    correction=obs.astype(float)-base
+    shade=correction.mean(-1,keepdims=True)
+    value=base+.36*shade+.216*(correction-shade).clip(-18.,18.)
+    value[codes==0]=tile[codes==0]
+    value=np.rint(value.clip(0,255)).astype(np.uint8)
+    mapped=levels(tile,value,rays,codes)
+    return np.rint(value*.52+mapped*.48).astype(np.uint8)

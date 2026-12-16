@@ -122,6 +122,13 @@ def check_finish(src,previous,meta,assembly,rig,raw,pack):
     from refine_coach_paint import field_map
     from rig_gltf import read_mesh,accessor
     stat=meta["finish"]
+    if "joinery" in stat:
+        assert "stance" in stat
+        before_fit=previous
+        assert before_fit.parent.name==stat["joinery"]["version"]
+        assert verified(before_fit) and sha(before_fit/"walk.glb")==stat["joinery"]["source"]
+        previous=output_folder(stat["version"],src.name)
+        assert previous!=before_fit and verified(previous)
     if "stance" in stat:
         assert "local" in stat
         reference=output_folder(stat["stance"]["version"],src.name)
@@ -147,7 +154,7 @@ def check_finish(src,previous,meta,assembly,rig,raw,pack):
             assert report["vertices"]==len(selected) and 0<report["offset_px"]<12.
             body=fitted_body(body,tags,selected,body.vertices[selected],offset)
             actual[:,selected]+=offset
-            scores=read_scores(src)
+            scores=read_scores(before_fit if "joinery" in stat else src)
             initial=read_scores(first)
             assert np.min(scores-read_scores(previous))>0.
             assert np.min((scores-initial).mean(1))>0. and scores.min()>initial.min()
@@ -164,7 +171,18 @@ def check_finish(src,previous,meta,assembly,rig,raw,pack):
             assert not np.array_equal(before_stance.vertices[pack["sole"]],raw["base"][pack["sole"]])
             assert np.array_equal(before_stance.vertices[pack["sole"],2],raw["base"][pack["sole"],2])
             assert scores.mean()>predicted.mean() and scores.min()>=predicted.min()
-            assert read(src/"report.json")["after"]["rgb_mae"]<read(reference/"report.json")["after"]["rgb_mae"]
+            standing=before_fit if "joinery" in stat else src
+            assert read(standing/"report.json")["after"]["rgb_mae"]<read(reference/"report.json")["after"]["rgb_mae"]
+        if "joinery" in stat:
+            from refine_joinery import apply as join
+            body,actual,replay=join(before_fit,body,skin,shape,actual,tags)
+            assert replay==stat["joinery"] and replay["caps"]==meta["hitch"]["caps"]
+            assert set(replay["changed"])=={"Frame","Body","Rail","Hitch","Trim"}
+            assert all(replay["changed"].values())
+            assert np.array_equal(read_mesh(before_fit/"walk.glb")[-1],read_mesh(src/"walk.glb")[-1])
+            after=read_scores(src)
+            assert after.mean()>scores.mean() and after.min()>scores.min()
+            assert np.min(after-read_scores(previous))>0.
         assert np.array_equal(body.vertices,raw["base"]) and np.array_equal(body.faces,np.load(src/"surface.npz")["f"])
         assert body.body_count==model.body_count+stat["beams"] and stat["beams"]==4
         assert np.array_equal(pack["roles"],tags) and np.array_equal(pack["index"],parts["index"])
@@ -176,7 +194,9 @@ def check_finish(src,previous,meta,assembly,rig,raw,pack):
         changed=np.flatnonzero(np.any(body.vertices[:len(base)]!=base,axis=1))
         assert set(tags[original_change])=={"Body","Rail","Trim"} and len(original_change)==stat["changed"]
         rigid_change=np.setdiff1d(changed,np.flatnonzero(leg)) if "stance" in stat else changed
-        assert set(tags[rigid_change])<={"Body","Rail","Trim","Frame","Upright"}
+        allowed={"Body","Rail","Trim","Frame","Upright"}
+        if "joinery" in stat:allowed.add("Hitch")
+        assert set(tags[rigid_change])<=allowed
         assert stat["added_faces"]==len(body.faces)-len(faces)>0 and stat["vertices"]==len(tags)-len(base)>0
         assert np.all(tags[len(base):]=="Frame")
         keep=np.setdiff1d(np.arange(len(base)),changed)

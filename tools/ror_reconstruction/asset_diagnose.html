@@ -110,7 +110,7 @@ function render(){
 function seek(angle,phase){
   freeze();d=(angle+32)%32;p=(phase+unit.period)%unit.period;
   axes.forEach((b,j)=>b.setAttribute('aria-pressed',j===d));
-  const file=unit.name+'/D'+pad(d)+'.webp';
+  const file=(unit.pages?'../'+unit.pages+'/':'')+unit.name+'/D'+pad(d)+'.webp';
   if(view!==file){
     view=file;atlas=null;el('alerts').textContent='Загружаю ракурс…';
     for(const canvas of canvases)canvas.getContext('2d').clearRect(0,0,canvas.width,canvas.height);
@@ -128,7 +128,7 @@ function seek(angle,phase){
 }
 function choose(n,angle=null,phase=null){
   freeze();idx=n;unit=data[n];el('unit').value=n;zoom=1;center=[.5,.5];
-  el('download').href='../'+unit.model;el('source').href=unit.name+'/audit.json';
+  el('download').href='../'+unit.model;el('source').href=(unit.pages?'../'+unit.pages+'/':'')+unit.name+'/audit.json';
   el('code').textContent=unit.name+'  ·  '+unit.model.split('/')[0];
   el('mean').textContent='Силуэт '+pct(unit.mean)+'  ·  Минимум '+pct(unit.minimum)+'  ·  Ошибка RGB '+fmt(unit.rgb);
   el('phase').max=unit.period;
