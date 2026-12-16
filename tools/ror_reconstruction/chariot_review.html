@@ -37,7 +37,7 @@ footer{padding-top:16px;justify-content:space-between}
 @media(max-width:610px){main{width:95%;margin:12px auto}button{padding:7px 8px}#angles{grid-template-columns:repeat(6,1fr)}output{width:100%}.controls{gap:6px}aside{padding:12px}nav{gap:5px}header nav button{font-size:14px}}
 </style></head>
 <body><main>
-<header><h1>Колесницы в движении</h1><nav id="units" aria-label="Юнит"></nav></header>
+<header><h1><span id="title">Колесницы в движении</span></h1><nav id="units" aria-label="Юнит"></nav></header>
 <div class="primary">
 <div class="player">
 <video id="vid" preload="metadata" playsinline muted tabindex="0" aria-label="Сравнение с исходными спрайтами"></video>
@@ -59,23 +59,24 @@ footer{padding-top:16px;justify-content:space-between}
 <div class="spread"><small>Ракурс</small><button id="jump">К месту правки</button></div>
 <nav id="angles" aria-label="Доступные ракурсы"></nav>
 <div id="stats"></div>
-<small>Оценка по 32 ракурсам и 45 фазам. Ошибка перехода учитывает изменение цвета между кадрами.</small>
+<small id="explain">Оценка по 32 ракурсам и 45 фазам. Ошибка перехода учитывает изменение цвета между кадрами.</small>
 <div style="margin-top:18px">Файлы GLB</div>
 <div id="parts" class="row"></div>
 </aside>
 </div>
 <section>
 <div class="spread"><h2>Исходные действия</h2><nav id="photos" aria-label="Ракурс исходных спрайтов"></nav></div>
-<p>Во время ходьбы часть хвоста закрыта. В ожидании и при падении видно, где заканчивается шерсть и проходят дуги рамы.</p>
+<p id="caption">Во время ходьбы часть хвоста закрыта. В ожидании и при падении видно, где заканчивается шерсть и проходят дуги рамы.</p>
 <a id="picture" href="#"><img id="sheet" alt="Ходьба, ожидание, атака и начало падения трёх колесниц в одинаковом масштабе"></a>
 </section>
-<footer><small>В видео один цикл занимает 3 секунды. В GLB сохранена игровая скорость. Ракурсы проверки использованы и при подгонке.</small><a href="#units">К видео ↑</a></footer>
+<footer><small>В видео один цикл занимает 3 секунды. В GLB сохранена игровая скорость. Для подгонки силуэтов использованы все 32 ракурса.</small><a href="#units">К видео ↑</a></footer>
 </main>
 <script id="data" type="application/json">__DATA__</script>
 <script>
 const $=id=>document.getElementById(id)
 const data=JSON.parse($('data').textContent)
 const vid=$('vid'),phase=$('phase')
+const stance=data.kind==="stance"
 let unit=0,mode=0,chapter=0,pending=null
 const pad=x=>String(x).padStart(2,'0')
 const current=()=>data.units[unit]
@@ -96,7 +97,14 @@ function buttons(id,labels,selected,change){
 function showStats(){
  const u=current(),s=u.summary
  const number=x=>x.toFixed(2).replace('.',',')
- const lines=[['Средний IoU',number(s.before.mean*100)+' → '+number(s.after.mean*100)+' %'],
+ const lines=stance?[
+ ['Движение пояса',number(u.motion.before)+' → '+number(u.motion.after)],
+ ['Фазы точнее',u.motion.improved+' из 45'],
+ ['Общие кости с весом',u.shared],
+ ['Силуэт, IoU',number(s.after.mean*100)+' %'],
+ ['Ошибка RGB',number(s.before.mae)+' → '+number(s.after.mae)],
+ ['Ошибка перехода',u.changes.rgb.map(number).join(' → ')]
+ ]:[['Средний IoU',number(s.before.mean*100)+' → '+number(s.after.mean*100)+' %'],
  ['Худший IoU',number(s.before.lowest*100)+' → '+number(s.after.lowest*100)+' %'],
  ['Ошибка RGB',number(s.before.mae)+' → '+number(s.after.mae)],
  ['Ошибка перехода',u.changes.rgb.map(number).join(' → ')]]
@@ -114,6 +122,7 @@ function showStats(){
   a.textContent=name
   $('parts').append(a)
  }
+ if(stance){const a=document.createElement('a');a.textContent='Замеры';a.href=u.audit;$('parts').append(a)}
 }
 function mark(t){
  phase.value=t
@@ -121,6 +130,13 @@ function mark(t){
 }
 function updateButtons(){
  const list=chapters()
+ if(stance){
+  buttons('angles',list.map(c=>(c.parts?'◇':'D')+pad(c.view)),chapter,i=>select(i,Number(phase.value)))
+  $('note').textContent=active().parts?
+    'Повозка и возница загружены из двух отдельных GLB. На полу пустой повозки убраны тени ног.':
+    'В четвёртой колонке видна опора ног. Выберите ◇24 или ◇00, чтобы увидеть ещё и пустую повозку.'
+  return
+ }
  buttons('angles',list.map(c=>(c.mode==='observe'?'✧':'D')+pad(c.view)),chapter,i=>select(i,list[i].phase))
  $('note').textContent=active().mode==='observe'?'✧ Показаны три исходные анимации. Номер кадра в каждом действии отсчитывается отдельно.':
    mode?'Зелёный показывает исправленные пиксели, розовый — новые расхождения, жёлтый — оставшиеся.':
@@ -137,19 +153,21 @@ function select(i,t){
  pending=null
  vid.currentTime=target
 }
-function load(u,m,view,t){
+function load(u,m,view,t,parts=false){
  vid.pause()
  unit=u;mode=m
- buttons('units',data.units.map(x=>x.name),unit,i=>load(i,0,i?16:9,i?28:30))
- buttons('modes',['Крупный план','Карта отличий'],mode,i=>load(unit,i,active().view,Number(phase.value)))
- let i=chapters().findIndex(c=>c.view===view&&c.mode==='compare')
+ buttons('units',data.units.map(x=>x.name),unit,i=>stance?load(i,0,active()?.view??24,Number(phase.value),!!active()?.parts):load(i,0,i?16:9,i?28:30))
+ if(stance) $('modes').hidden=true
+ else buttons('modes',['Крупный план','Карта отличий'],mode,i=>load(unit,i,active().view,Number(phase.value)))
+ let i=chapters().findIndex(c=>c.view===view&&(stance?c.parts===parts:c.mode==='compare'))
  if(i===-1){i=0;t=chapters()[0].phase}
- $('subject').textContent=unit?'Хвост и упряжь':'Задняя нога лошади'
+ $('subject').textContent=stance?'Стойка возницы':unit?'Хвост и упряжь':'Задняя нога лошади'
  $('film').href=track().file
  vid.poster=chapters()[i].poster
  vid.src=track().file
  vid.load()
  showStats()
+ if(stance)photo(Math.max(0,current().photos.findIndex(c=>c.view===view)))
  select(i,t)
 }
 vid.onloadedmetadata=()=>{if(pending!==null){vid.currentTime=pending;pending=null}}
@@ -178,7 +196,7 @@ $('play').onclick=()=>vid.paused?vid.play():vid.pause()
 phase.oninput=()=>select(chapter,Number(phase.value))
 $('back').onclick=()=>select(chapter,(Number(phase.value)+43)%45+1)
 $('forward').onclick=()=>select(chapter,Number(phase.value)%45+1)
-$('jump').onclick=()=>load(unit,mode,unit?16:9,unit?28:30)
+$('jump').onclick=()=>stance?select(1,Number(phase.value)):load(unit,mode,unit?16:9,unit?28:30)
 $('enlarge').onclick=()=>vid.requestFullscreen()
 document.addEventListener('fullscreenchange',()=>{vid.controls=document.fullscreenElement===vid})
 vid.onclick=()=>{if(!vid.controls)$('play').click()}
@@ -188,9 +206,17 @@ vid.onkeydown=e=>{
  if(action){e.preventDefault();$(action).click()}
 }
 function photo(n){
- buttons('photos',data.photos.map(c=>'D'+pad(c.view)),n,photo)
- $('picture').href=$('sheet').src=data.photos[n].file
+ const rows=stance?current().photos:data.photos
+ buttons('photos',rows.map(c=>'D'+pad(c.view)),n,photo)
+ $('picture').href=$('sheet').src=rows[n].file
 }
-load(0,0,9,30)
+if(stance){
+ $('title').textContent=document.title='Возница и повозка'
+ $('jump').textContent='Разобрать повозку'
+ $('caption').textContent='Первые пять колонок показывают одну и ту же область относительно игровой точки привязки. Кадры падения справа открывают пол и оглобли. В пятой колонке финальная поза повторяет последний кадр падения.'
+ $('explain').textContent='Чем меньше ошибка, тем лучше. Движение пояса проверено по цвету на 8 ракурсах вне подгонки движения. Остальные оценки охватывают 32 ракурса и 45 фаз.'
+ $('sheet').alt='Пять действий одной колесницы и два кадра с открытым кузовом'
+ load(0,0,24,9)
+}else load(0,0,9,30)
 photo(0)
 </script></body></html>

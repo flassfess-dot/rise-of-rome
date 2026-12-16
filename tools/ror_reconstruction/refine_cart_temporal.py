@@ -33,7 +33,7 @@ def common(visible,clean,selected):
     return selected&np.all(clean==visible,axis=2)
 
 
-def paint(folder,seq,weight,limit):
+def paint(folder,seq,weight,limit,driver=False):
     source=folder/"walk.glb"
     pos,_,f,uv,atlas=read_mesh(source)
     clean=pixels(*read_glb(folder/"cart.glb"))
@@ -42,28 +42,41 @@ def paint(folder,seq,weight,limit):
     dist,weld=cKDTree(v).query(pos/seq.orbit.meters_per_pixel)
     if dist.max()>.0004 or len(np.unique(weld))!=len(v):raise ValueError("Check seam")
     active=np.char.startswith(tag,"Horse")|np.isin(tag,["Driver","Hitch","Brace","Frame","Body","Rail","Deck","Upright","Trim"])
-    allow=common(atlas,clean,colour_mask(len(atlas),uv,f,active[weld]))
+    allowed=colour_mask(len(atlas),uv,f,active[weld])
+    allow=common(atlas,clean,allowed)
+    if driver:
+        # Keep the separate empty cart pristine. Permit a different tone
+        # only on the occupied side, in the footprints of well faces.
+        inner=colour_mask(len(atlas),uv,f,(tag=="Body")[weld])&~np.all(clean==atlas,axis=2)
+        allow|=inner
     rays,raw,links=samples(seq,30,source,rows=seq.period,cap=100000000,temporal=True)
     if not np.array_equal(raw,atlas):raise ValueError("Input texture mismatch")
     k=Kernels()
     before=estimate(k,rays,links,atlas)
     tex=balance(k,rays,links,atlas,atlas,allow,weight,54,limit)
+    if driver:
+        # Keep folds, legs and the sash smooth after the separate cloth pass.
+        lower=(tag=="Driver")&(v[:,2]<140.)
+        cloth=colour_mask(len(atlas),uv,f,lower[weld])&allow
+        tex[cloth]=np.clip(tex[cloth].astype(int),atlas[cloth].astype(int)-9,atlas[cloth].astype(int)+9)
     stats=dict(weight=weight,limit=limit,observed=len(rays),links=int((links[:,1]>=0).sum()),
                gpu_before=before,gpu_after=estimate(k,rays,links,tex),changed=int(np.any(tex!=atlas,axis=2).sum()))
     print("colour",stats,flush=True)
     return atlas,clean,allow,tex,stats
 
 
-def deliver(folder,dest,unit,weight,limit):
+def deliver(folder,dest,unit,weight,limit,*,driver=False):
     start=time.monotonic()
-    record=checked(folder,"result.json")
+    manifest="bundle.json" if driver else "result.json"
+    record=checked(folder,manifest)
+    if driver and record["driver"]["influences"]["shared"]:raise ValueError("Check driver support")
     parent=output_folder(record["parent"],unit.name)
     prior=checked(parent,"result.json")
     if (record["name"]!=unit.name or record["source"]!=prior["files"]["assembly.glb"]
             or record.get("balance") or unit.name not in ("chariot","chariot_archer","scythed_chariot")):
         raise ValueError("Check geometry chain")
     seq=PixelCentre(unit)
-    atlas,clean,allow,tex,stats=paint(folder,seq,weight,limit)
+    atlas,clean,allow,tex,stats=paint(folder,seq,weight,limit,driver)
     torch.cuda.empty_cache()
     dest.mkdir(parents=True,exist_ok=False)
     parts=read(folder/"parts.json")
@@ -74,9 +87,10 @@ def deliver(folder,dest,unit,weight,limit):
         target=dest/source.name
         base=clean if stem=="cart" else atlas
         result=base.copy()
-        result[allow]=tex[allow]
+        change=common(atlas,clean,allow) if driver and stem=="cart" else allow
+        result[change]=tex[change]
         # Check every byte except the colour map and offsets affected by its size.
-        fixed[stem]=install(source,target,base,result,allow)
+        fixed[stem]=install(source,target,base,result,change)
         validate_export(dest,stem)
         check_clock(target,seq.period,unit)
         if stem in split["objects"]:split["objects"][stem]["sha256"]=sha(target)
@@ -92,7 +106,7 @@ def deliver(folder,dest,unit,weight,limit):
     current=np.empty_like(values[:,:,1])
     data=replay(native(ROOT),seq,old,proposed,values[:,:,0],current,retopology=bool(record.get("brush")))
     if not np.array_equal(values[:,:,1,:2],current[:,:,:2]):raise ValueError("Changed silhouette")
-    stats.update(before=sha(folder/"result.json"),version=folder.parent.name,views_verified=fixed,
+    stats.update(before=sha(folder/manifest),version=folder.parent.name,views_verified=fixed,
                  change=evaluate(np.stack([values[:,:,1],current],2)))
     values[:,:,1]=current
     stages=dict(all=summary(data),seam=summary(data[:,[-1]]))
@@ -104,7 +118,8 @@ def deliver(folder,dest,unit,weight,limit):
         if not (dest/f).exists():shutil.copyfile(folder/f,dest/f)
     record.update(summary=evaluate(values),balance=stats,temporal=stages,seconds=time.monotonic()-start)
     record["files"]={p.name:sha(p) for p in dest.iterdir() if p.is_file()}
-    save(dest/"result.json",record)
+    if driver:record["rig"]=dest.parent.name
+    save(dest/manifest,record)
     print("compared",record["summary"],stages,flush=True)
 
 
@@ -114,7 +129,8 @@ if __name__=="__main__":
     parser.add_argument("--unit",default="chariot_archer")
     parser.add_argument("--weight",type=float,required=True)
     parser.add_argument("--limit",type=int,default=18)
+    parser.add_argument("--driver",action="store_true")
     args=parser.parse_args()
     light()
     unit=discover(ASSETS)[args.unit]
-    deliver(output_folder(args.source,unit.name),output_folder(args.output,unit.name),unit,args.weight,args.limit)
+    deliver(output_folder(args.source,unit.name),output_folder(args.output,unit.name),unit,args.weight,args.limit,driver=args.driver)
