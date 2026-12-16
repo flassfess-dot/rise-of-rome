@@ -4,7 +4,7 @@ import torch
 
 from refine_contours import Kernels,edge_faces,gpu
 from refine_contact import detect
-from refine_correct import schedule,poses
+from refine_correct import schedule,poses,phase_schedule
 from refine_subframe import affine
 
 
@@ -87,11 +87,12 @@ def project_shape(shapes,field,base,weights,mesh_v,new,bad_faces,bad_edges):
 
 
 @torch.no_grad()
-def guard(mesh,skin,delta,tick,samples=16,gradual=False,locked=None,reference=None,pinned=None,constant=False,detector=detect):
-    if samples!=16 or len(delta)>24:raise ValueError("Invalid corrective precision")
+def guard(mesh,skin,delta,tick,samples=16,gradual=False,locked=None,reference=None,pinned=None,constant=False,detector=detect,keywise=False):
+    if samples!=16 or (not keywise and len(delta)>24) or (keywise and constant):raise ValueError("Invalid corrective precision")
     k=Kernels()
     field=affine(skin,samples)
-    weights=gpu(schedule(len(skin.world),len(delta),samples))
+    basis=phase_schedule if keywise else schedule
+    weights=gpu(basis(len(skin.world),len(delta),samples))
     v=gpu(mesh.vertices)
     base=(field[...,:3]@v[None,:,:,None])[...,0]+field[...,3]
     f=gpu(mesh.faces,torch.int32)
@@ -108,16 +109,22 @@ def guard(mesh,skin,delta,tick,samples=16,gradual=False,locked=None,reference=No
     anchor=None if reference is None else gpu(reference)
     if anchor is not None and (not gradual or anchor.shape!=shapes.shape):raise ValueError("Check reference controls")
     if pinned is not None:
-        if anchor is None or locked is not None or len(pinned)!=len(v):
+        valid=np.shape(pinned)==(len(v),) or (keywise and np.shape(pinned)==tuple(shapes.shape[:2]))
+        if anchor is None or locked is not None or not valid:
             raise ValueError("Pinned controls require an aligned reference")
         pinned=gpu(pinned,torch.bool)
     faded=torch.zeros(len(v),device=v.device)
     history=[]
-    for it in range(36 if gradual else 10):
+    # The spline applied at a key can have shorter edges than any of its
+    # individual control shapes. Project instead of repeatedly restoring that
+    # invalid pre-skin shape when switching to one offset per phase.
+    project_until=42 if keywise else 11
+    for it in range((56 if keywise else 36) if gradual else 10):
         if constant:
             shapes.copy_(shapes.mean(0,keepdim=True).expand_as(shapes))
         if pinned is not None:
-            shapes[:,pinned]=anchor[:,pinned]
+            if pinned.ndim==2:shapes[pinned]=anchor[pinned]
+            else:shapes[:,pinned]=anchor[:,pinned]
         xyz=poses(field,base,weights,shapes)
         pairs=detector(k,xyz.contiguous(),f)
         bad=torch.zeros(len(v),device=v.device,dtype=torch.bool)
@@ -135,7 +142,7 @@ def guard(mesh,skin,delta,tick,samples=16,gradual=False,locked=None,reference=No
             else:
                 x,y=base[start:start+32],xyz[start:start+32]
             ratio,length=triangle_ratios(x,y,faces,edges)
-            if gradual and it<11:
+            if gradual and it<project_until:
                 for mask,index,group in ((ratio<.43,faces,bad_faces),((length<.70)|(length>1.30),edges,bad_edges)):
                     t,slot=torch.where(mask)
                     if len(slot):
@@ -159,7 +166,7 @@ def guard(mesh,skin,delta,tick,samples=16,gradual=False,locked=None,reference=No
             tick(("bounded",row))
             return shapes.cpu().numpy(),xyz[::samples].cpu().numpy(),history
         faded[bad]+=1
-        if gradual and it<11:
+        if gradual and it<project_until:
             project_shape(shapes,field,base,weights,v,xyz,bad_faces,bad_edges)
             shapes[:,second>.65]*=.92
             if len(pairs):

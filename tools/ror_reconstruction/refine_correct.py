@@ -25,6 +25,14 @@ def schedule(period,knots,samples=1):
     return (w[:,None]*(1-u)+np.roll(w,-1,0)[:,None]*u).reshape(-1,knots)
 
 
+def phase_schedule(period,knots,samples=1):
+    """One bounded pre-skin offset per key. LINEAR interpolation through the seam."""
+    if knots!=period or not 4<=knots<=60 or samples<1:raise ValueError("Check phase counts")
+    keyed=np.eye(period)
+    u=np.arange(samples)[None,:,None]/samples
+    return (keyed[:,None,:]*(1.-u)+np.roll(keyed,-1,0)[:,None,:]*u).reshape(-1,period)
+
+
 def corrections(weights,shapes):
     return (weights@shapes.flatten(1)).reshape(len(weights),-1,3)
 

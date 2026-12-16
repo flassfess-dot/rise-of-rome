@@ -36,7 +36,7 @@ def face_hits(p,tri,x,y):
     return tri[good]
 
 
-def failures(lib,seq,base,trial,reference,current,ids):
+def failures(lib,seq,base,trial,reference,current,ids,*,by_phase=None):
     old,f,uv,tex,_=base
     if not np.array_equal(f,trial[1]):raise ValueError("Check triangle order")
     o=seq.orbit
@@ -55,7 +55,9 @@ def failures(lib,seq,base,trial,reference,current,ids):
         for y,x in np.argwhere(worse):
             tris=face_hits(p if a[y,x] else q,f,x,y)
             if not len(tris):raise ValueError("Missed rasterized pixel")
-            affected.extend(ids[tris.ravel()].tolist())
+            changed=ids[tris.ravel()].tolist()
+            affected.extend(changed)
+            if by_phase is not None:by_phase.setdefault(int(i),set()).update(changed)
             bad.append([int(d),int(i+1),int(x),int(y)])
     return np.unique(affected).astype(int),bad
 

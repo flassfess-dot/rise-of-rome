@@ -142,6 +142,15 @@ def movie(lib,row,unit,folder,dest,preview=False,extended=False,previous=None):
         raise ValueError("Stale export")
     seq,before,scores,original=load_export(row,unit)
     values=np.asarray(read(folder/"scores.json")["values"])
+    seed=record.get("phase_reference")
+    if seed and seed["digest"]==row[-1]:
+        reference=output_folder(row[1],name)
+        if (previous is not None or seed["version"]!=row[1]
+                or sha(reference/"result.json")!=seed["record"]):
+            raise ValueError("Phase reference mismatch")
+        aligned=np.asarray(read(reference/"scores.json")["values"])
+        if not np.array_equal(aligned[:,:,0],values[:,:,0]):raise ValueError("Different initial scores")
+        values[:,:,0]=aligned[:,:,1]
     if previous is not None:
         chain=read(previous/"result.json")
         paired=np.asarray(read(previous/"scores.json")["values"])

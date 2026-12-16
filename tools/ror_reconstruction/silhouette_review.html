@@ -19,7 +19,13 @@ nav{margin:8px 0 14px;gap:8px}#directions button{padding:5px 10px}
 #list button.current{border-color:#54e2c2;background:#203641}
 #list span:last-child{text-align:right;white-space:nowrap}#list small{display:block;color:#9eb3c9}
 .warn{color:#ffc476}.ok{color:#70ead0}.tabs{gap:7px;margin-bottom:9px}.tabs select{width:100%}.line{justify-content:space-between}
-details{margin-top:20px}summary{cursor:pointer}details p{max-width:1000px;margin-top:8px}a[hidden],video[hidden],img[hidden],nav[hidden]{display:none}
+details{margin-top:20px}
+#observations{padding:10px 14px;background:#182331;border-radius:9px}
+#observations table{border-collapse:collapse;min-width:100%;margin:12px 0}
+#observations td,#observations th{white-space:nowrap;padding:6px 12px;text-align:right;border-bottom:1px solid #304154}
+#observations th:first-child,#observations td:first-child{text-align:left}
+#observations summary{color:#70ead0;cursor:pointer}
+#observations nav{margin-top:12px}#sourceTable{overflow-x:auto}summary{cursor:pointer}details p{max-width:1000px;margin-top:8px}a[hidden],video[hidden],img[hidden],nav[hidden]{display:none}
 @media(max-width:980px){.grid{grid-template-columns:1fr}.stats{grid-template-columns:1fr 1fr}.stat{padding:10px}#list{max-height:440px}}
 </style></head>
 <body><main>
@@ -30,17 +36,25 @@ details{margin-top:20px}summary{cursor:pointer}details p{max-width:1000px;margin
 <div class="line"><h2 id="name"></h2><nav><button id="whole">Все модели</button><button id="unit">По ракурсам</button><button id="freeze">Худший кадр</button></nav></div>
 <video id="film" controls preload="metadata" playsinline></video><img hidden id="still" alt="Худшая проекция. Слева спрайт, затем две модели и карта отличий">
 <p id="info"></p>
+<p id="phase" hidden></p>
 <nav id="directions"></nav>
 <nav><button id="prev">← Предыдущая</button><button id="next">Следующая →</button><a id="open">Открыть видео</a><a id="model">Модель GLB</a><a id="cart">Без возницы</a><a id="driver">Возница</a></nav>
 <nav id="revision" hidden><a id="latest" class="go">Сравнение с предыдущей версией</a><a href="evidence/confidence.png">Отслеживание по действиям</a><a href="evidence/confidence.csv">По фазам</a></nav>
 <nav id="motion" hidden><a href="evidence/driver.mp4" id="closeup">Возница крупным планом</a><a href="evidence/confidence.png">Отслеживание по действиям</a><a href="evidence/confidence.csv">По фазам</a><a href="evidence/compare.csv" id="colours">Цвет возницы</a></nav>
-<details open><summary>Как читать сравнение</summary>
+<details id="observations" hidden open>
+<summary id="sourceTitle"></summary>
+<div id="sourceTable"></div>
+<p>Спрайты сравниваются друг с другом. Указана пара фаз с наиболее похожим силуэтом по 24 камерам. Правый столбец показывает совпадение этой пары на остальных восьми. Похожая поза даёт отправную точку для проверки отдельных деталей.</p>
+<p>Уникальность учитывает цвет, контур, точку привязки и направление. В таблице повторы считаются внутри каждого действия, в общем итоге учитываются также повторы между действиями. Выход за контур ходьбы может быть вызван движением уже видимой детали.</p>
+<nav><a href="evidence/phases.csv">Все фазы CSV</a><a id="rawSources">Индексы и повторы JSON</a></nav>
+</details><details open><summary>Как читать сравнение</summary>
 <p>Для каждой модели выбрана камера с наименьшим совпадением хотя бы в одной фазе. В общем ролике показан один полный цикл с этой камеры. Кнопка «По ракурсам» открывает расширенный ролик. Нумерация фаз начинается с единицы. В видео показано 15 фаз в секунду, в GLB сохранена скорость игры.</p>
 <p>IoU равен площади пересечения силуэтов, делённой на площадь их объединения. В списке указаны среднее по 32 направлениям и минимум. Бирюзовый цвет отмечает исправленные пиксели, розовый обозначает новые расхождения, охра показывает сохранившиеся ошибки. Мелкие потери возможны даже при улучшении всего кадра.</p>
+<p id="method" hidden>У моделей с уточнёнными фазами в средней колонке показан предыдущий выпуск. Для остальных сохранена исходная точка сравнения. Ошибку движения считаем по изменению маски и цвета от кадра к кадру, включая последнюю и первую фазы. Сравнение цвета перехода использует только пиксели, видимые в обеих фазах во всех трёх изображениях. Меньшее значение означает более точное воспроизведение изменений.</p>
 <p>RGB MAE показывает среднее абсолютное отклонение цвета на общей непрозрачной области. Меньшее значение лучше. Эти оценки получены на тех же спрайтах, которые участвовали в настройке. Они не измеряют анатомию и качество скрытых поверхностей. Поза и атлас едины для всех камер.</p>
 </details></section><aside><div class="tabs">
 <select id="order" aria-label="Сортировка"><option value="mean">Сначала низкое среднее</option><option value="lowest">Сначала низкий минимум</option><option value="mae">Сначала высокая ошибка цвета</option><option value="title">По алфавиту</option></select>
-<select id="filter" aria-label="Порог совпадения"><option value="all">Все модели</option><option value="below">Среднее ниже 99%</option><option value="dip">Среднее от 99%, есть просадки</option><option value="allok">Все кадры от 99%</option></select>
+<select id="filter" aria-label="Порог совпадения"><option value="all">Все модели</option><option value="below">Среднее ниже 99%</option><option value="dip">Среднее от 99%, есть просадки</option><option value="allok">Все кадры от 99%</option><option id="phaseFilter" value="phase">Уточнённые фазы</option></select>
 </div><div id="list"></div></aside></div>
 </main><script>
 const data=__RECORDS__
@@ -50,10 +64,13 @@ const num=(n,d=0)=>n.toLocaleString("ru-RU",{minimumFractionDigits:d,maximumFrac
 const pct=x=>num(100*x,2)+"%",code=d=>"D"+String(d).padStart(2,"0")
 let idx=0,mode="unit",order=[],token=0
 const film=$("film"),still=$("still")
+const updated=units.filter(u=>u.phase_update).length
+$("method").hidden=$("phaseFilter").hidden=!updated
+$("phaseFilter").textContent="Уточнённые фазы ("+updated+")"
 $("sheet").href="../"+data.batch+"_status.csv"
 $("archive").href="../"+data.batch+"_models.zip"
 $("subtitle").textContent=num(summary.count)+" модели  ·  32 ракурса  ·  "+num(summary.frames)+" сравнений со спрайтами ходьбы"
-for(const [v,k] of [[pct(after.models),"Средний IoU по моделям"],[after.at_target+" из "+summary.count,"Среднее от 99%"],[num(after.above),"Кадров с IoU от 99%"],[num(before.colour,3)+" → "+num(after.colour,3),"Ошибка цвета RGB MAE"]]){
+for(const [v,k] of [[pct(after.models),"Средний IoU по моделям"],[after.at_target+" из "+summary.count,"Среднее от 99%"],[num(after.above),"Кадров с IoU от 99%"],[num(after.colour,3),"Ошибка цвета RGB MAE"]]){
  const div=document.createElement("div")
  div.className="stat"
  div.innerHTML="<b>"+v+"</b>"+k
@@ -62,23 +79,45 @@ for(const [v,k] of [[pct(after.models),"Средний IoU по моделям"]
 function list(){
  const sort=$("order").value,filter=$("filter").value
  const a=i=>units[i].summary.after
- order=units.map((u,i)=>i).filter(i=>filter==="all"||(filter==="below"?a(i).mean<.99:filter==="dip"?a(i).mean>=.99&&a(i).lowest<.99:a(i).lowest>=.99))
+ order=units.map((u,i)=>i).filter(i=>filter==="all"||(filter==="phase"?!!units[i].phase_update:filter==="below"?a(i).mean<.99:filter==="dip"?a(i).mean>=.99&&a(i).lowest<.99:a(i).lowest>=.99))
  order.sort((i,j)=>sort==="title"?units[i].title.localeCompare(units[j].title,"ru"):sort==="mae"?a(j).mae-a(i).mae:a(i)[sort]-a(j)[sort])
  $("list").replaceChildren()
  for(const i of order){
   const u=units[i],button=document.createElement("button")
   button.dataset.idx=i
   button.classList.toggle("current",idx===i)
-  button.innerHTML="<span>"+u.title+"</span><span class='"+(a(i).mean<.99?"warn":"ok")+"'>"+pct(a(i).mean)+"<small>мин. "+pct(a(i).lowest)+"</small></span>"
+  button.innerHTML="<span>"+u.title+(u.phase_update?"<small>Уточнённые фазы</small>":"")+"</span><span class='"+(a(i).mean<.99?"warn":"ok")+"'>"+pct(a(i).mean)+"<small>мин. "+pct(a(i).lowest)+"</small></span>"
   button.onclick=()=>show(i,mode)
   $("list").append(button)
  }
 }
+function evidence(u){
+ const box=$("observations"),obs=data.evidence
+ box.hidden=!obs
+ if(!obs)return
+ const details=obs.units[u.name]
+ const labels={walk:"Ходьба",trot:"Рысь",idle:"Ожидание",attack:"Атака",death:"Падение",decay:"Остатки",gather:"Работа",cut:"Рубка",run:"Бег"}
+ const n=details.records.reduce((s,r)=>s+r.count*32,0)
+ $("sourceTitle").textContent="Исходные действия · "+num(details.unique)+" разных проекций из "+num(n)+(details.records.length===1?" · Только ходьба":"")
+ $("rawSources").href="../"+obs.version+"/"+u.name+"/sources.json"
+ let html="<table><thead><tr><th>Действие</th><th>Фаз</th><th>Уникальных</th><th>Фазы действия / шага</th><th>IoU на 24</th><th>IoU на 8</th></tr></thead><tbody>"
+ for(const r of details.records){
+  const pair=r.walk?num(r.phase)+" / "+num(r.walk):"—"
+  html+="<tr><td>"+(labels[r.action]||r.action)+"</td><td>"+num(r.count)+"</td><td>"+num(r.unique)+" / "+num(r.count*32)+"</td><td>"+pair+"</td><td>"+(r.walk?pct(r.training):"—")+"</td><td>"+(r.walk?pct(r.held):"—")+"</td></tr>"
+ }
+ $("sourceTable").innerHTML=html+"</tbody></table>"
+}
 function details(i){
  idx=i
- const u=units[i],a=u.summary.before,b=u.summary.after,base="../"+u.version+"/"+u.name+"/"
+ const u=units[i],update=u.phase_update,a=update?update.delta.before:u.summary.before,b=u.summary.after,base="../"+u.version+"/"+u.name+"/"
+ evidence(u)
  $("name").textContent=u.title
  $("info").textContent="IoU   "+pct(a.mean)+" → "+pct(b.mean)+"   ·   Минимум "+pct(b.lowest)+"  ("+code(u.view)+", фаза "+u.phase+")   ·   RGB MAE   "+num(a.mae,3)+" → "+num(b.mae,3)
+ $("phase").hidden=!update
+ if(update){
+  const t=update.motion.all
+  $("phase").textContent="Переходы между фазами  ·  Ошибка контура "+pct(t.outline[0])+" → "+pct(t.outline[1])+"  ·  Ошибка изменения цвета "+num(t.rgb[0],3)+" → "+num(t.rgb[1],3)+"  ·  Улучшений цвета "+num(t.improved[1])+" из "+num(t.samples)
+ }
  $("open").href=u.name+"/walk.mp4"
  const split=u.name.includes("chariot")
  $("revision").hidden=!u.incremental

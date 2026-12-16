@@ -14,7 +14,37 @@ def sample_indices(total,cap,device):
     return torch.arange(cap,dtype=torch.long,device=device)*total//cap
 
 
-def samples(seq, angle, binary, rows=12, cap=6_000_000, patches=None):
+class TemporalLinks:
+    """Track fixed pixel and camera addresses. A gap always breaks the link."""
+    def __init__(self):
+        self.offset=0
+        self.left=[]
+        self.right=[]
+
+    def append(self,valid,count):
+        if self.offset+count>=2**31:raise ValueError("Too many temporal samples")
+        grid=torch.full_like(valid,-1,dtype=torch.int32)
+        grid[valid]=torch.arange(self.offset,self.offset+count,dtype=torch.int32,device=valid.device)
+        if self.left:
+            if grid.shape!=self.first.shape:raise ValueError("Different image dimensions")
+            self.right.append(grid[self.last>=0])
+            self.left.append(self.last[valid])
+        else:
+            self.first=grid
+            self.left.append(None)
+        self.last=grid
+        self.offset+=count
+
+    def close(self):
+        if len(self.left)<3:raise ValueError("Expected a complete cycle")
+        self.left[0]=self.last[self.first>=0]
+        self.right.append(self.first[self.last>=0])
+        return torch.stack([torch.cat(self.left),torch.cat(self.right)],1)
+
+
+def samples(seq, angle, binary, rows=12, cap=6_000_000, patches=None,*,temporal=False):
+    if temporal and (rows<seq.period or patches is not None):raise ValueError("Need every unweighted key")
+    if temporal:links=TemporalLinks()
     k=Kernels()
     xyz,faces,uv,rgb,_=playback(binary)
     o=seq.orbit
@@ -45,9 +75,13 @@ def samples(seq, angle, binary, rows=12, cap=6_000_000, patches=None):
                    (r[None,:,None]-centre[:,1,None,None]).abs()<=6)
             weight=1.+.42*patch[valid].float()
             values=torch.cat([values,weight[:,None]],dim=1)
+        if temporal:links.append(valid,len(values))
         rays.append(values)
     rays=torch.cat(rays)
     if not len(rays):raise ValueError("No visible atlas samples")
+    if temporal:
+        if len(rays)>cap:raise ValueError("Cannot subsample temporal pairs")
+        return rays,rgb,links.close()
     if len(rays)>cap:
         # A float32 linspace may round the last index up beyond 2**24.
         rays=rays[sample_indices(len(rays),cap,"cuda")]

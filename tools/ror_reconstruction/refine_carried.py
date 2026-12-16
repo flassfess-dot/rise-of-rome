@@ -35,6 +35,20 @@ def cap_indices(xyz,length):
     return (idx[projection-projection.min()<=tol],idx[projection.max()-projection<=tol])
 
 
+def around(xyz,faces,samples,radius):
+    """Include every triangle that may be within radius of any query point."""
+    chosen=np.zeros(len(faces),bool)
+    for group in samples:
+        lo=group.min(0)-radius
+        hi=group.max(0)+radius
+        keep=np.ones(len(faces),bool)
+        for k in range(3):
+            along=xyz[:,k][faces]
+            keep&=(along>=lo[k]).any(1)&(along<=hi[k]).any(1)
+        chosen|=keep
+    return chosen
+
+
 class Carried:
     def __init__(self,folder,mesh,faces,welded,feature=False):
         self.feature=feature
@@ -64,9 +78,11 @@ class Carried:
             self.body_faces=faces[~self.face]
         self.scale=meta["meters_per_pixel"]
 
-    def sample(self,xyz,faces,a,b):
-        codes=self.face[a].astype(int)+self.face[b].astype(int)
-        self.counts.append(np.bincount(codes,minlength=3).tolist())
+    def sample(self,xyz,faces,a,b,*,local=False):
+        if (a is None)!=(b is None):raise ValueError("Incomplete collision test")
+        if a is not None:
+            codes=self.face[a].astype(int)+self.face[b].astype(int)
+            self.counts.append(np.bincount(codes,minlength=3).tolist())
         body=xyz[self.indices].astype(float)
         centered=body-body.mean(0)
         if not self.error:self.rest=centered
@@ -76,10 +92,17 @@ class Carried:
         self.error.append(float(np.linalg.norm(self.rest@rot-centered,axis=1).max()/self.scale))
         if self.feature:
             from mathutils.bvhtree import BVHTree
-            tree=BVHTree.FromPolygons(xyz,self.body_faces,all_triangles=True)
-            indices=cap_indices(body,self.length*self.scale)
-            self.ends.append([min(tree.find_nearest(tuple(v))[3] for v in body[ids])/self.scale
-                              for ids in indices])
+            groups=[body[ids] for ids in cap_indices(body,self.length*self.scale)]
+            def gaps(polygons):
+                tree=BVHTree.FromPolygons(xyz,polygons,all_triangles=True)
+                return [min(tree.find_nearest(tuple(v))[3] for v in group)/self.scale for group in groups]
+            result=None
+            if local:
+                mask=around(xyz,self.body_faces,groups,1.3*self.scale)
+                if mask.any():
+                    result=gaps(self.body_faces[mask])
+                    if max(result)>1.2:result=None
+            self.ends.append(gaps(self.body_faces) if result is None else result)
         if len(self.palm) and not self.feature:
             from mathutils.bvhtree import BVHTree
             tree=BVHTree.FromPolygons(xyz,faces[self.face],all_triangles=True)

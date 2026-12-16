@@ -3,7 +3,7 @@ import numpy as np
 import torch
 
 from refine_subframe import subposes
-from refine_correct import schedule
+from refine_correct import schedule,phase_schedule
 from refine_contours import Kernels,gpu
 from refine_contact import detect
 
@@ -22,7 +22,7 @@ def transforms(linear,ids,weights):
 
 
 @torch.no_grad()
-def sweep(k,mesh,skin,shape,steps,linear=None,times=None):
+def sweep(k,mesh,skin,shape,steps,linear=None,times=None,keywise=False):
     if times is not None:
         if linear is None:linear=at_times(skin,times,steps)
         frames=len(times)
@@ -36,7 +36,8 @@ def sweep(k,mesh,skin,shape,steps,linear=None,times=None):
     ids=gpu(skin.ids,torch.long)
     weights=gpu(skin.weights)
     if shape is not None:
-        weights_at_time=schedule(len(skin.world),len(shape),steps)
+        basis=phase_schedule if keywise else schedule
+        weights_at_time=basis(len(skin.world),len(shape),steps)
         coeff=gpu(weights_at_time if times is None else weights_at_time[times])
         knots=gpu(shape).flatten(1)
     pairs=[]

@@ -361,3 +361,55 @@ extern "C" __global__ void coverage_changes(const P* uv,const int* faces,
         atomicOr(changes+faces[2],mask);
     }
 }
+
+// Differentiate a single atlas through two adjacent bilinear footprints.
+// Each observation has at most one neighbour on each side in the same camera.
+struct Footprint {
+    int ij[4];
+    float w[4];
+    __device__ Footprint(const float* ray,int s) {
+        float a=fminf(s-1.f,fmaxf(0.f,ray[0]*(s-1.f)));
+        float b=fminf(s-1.f,fmaxf(0.f,ray[1]*(s-1.f)));
+        int x=min((int)a,s-2),y=min((int)b,s-2);
+        a-=x;b-=y;
+        ij[0]=x+s*y;ij[1]=ij[0]+1;ij[2]=ij[0]+s;ij[3]=ij[2]+1;
+        w[0]=(1.f-a)*(1.f-b);w[1]=a*(1.f-b);w[2]=b*(1.f-a);w[3]=a*b;
+    }
+};
+extern "C" __global__ void phase_colour_error(const float* rays,const P* atlas,P* errors,int n,int s) {
+    int i=blockDim.x*blockIdx.x+threadIdx.x;
+    if(i>=n)return;
+    const float* ray=rays+5LL*i;
+    Footprint f(ray,s);
+    P err={ray[2],ray[3],ray[4]};
+    for(int j=0;j<4;j++)err=err-atlas[f.ij[j]]*f.w[j];
+    errors[i]=err;
+}
+
+__device__ void robust_colour(P e,float inv,float importance,float bound,P& force,P& count) {
+    float x=importance*rsqrtf(1.f+inv*e.x*e.x);
+    float y=importance*rsqrtf(1.f+inv*e.y*e.y);
+    float z=importance*rsqrtf(1.f+inv*e.z*e.z);
+    force=force+P{x*e.x,y*e.y,z*e.z};
+    count=count+P{x,y,z}*bound;
+}
+extern "C" __global__ void phase_colour_step(const float* rays,const int* links,const P* errors,
+      P* grad,P* count,int n,int s,float scale,float weight) {
+    int i=blockDim.x*blockIdx.x+threadIdx.x;
+    if(i>=n)return;
+    Footprint f(rays+5LL*i,s);
+    P move={0.f,0.f,0.f},size={0.f,0.f,0.f};
+    float inv=1.f/(scale*scale);
+    P err=errors[i];
+    robust_colour(err,inv,1.f,1.f,move,size);
+    for(int k=0;k<2;k++){
+        int j=links[2LL*i+k];
+        // The two temporal footprints have a combined L1 weight of at most two.
+        if(j>=0 && j<n)robust_colour(err-errors[j],inv,weight,2.f,move,size);
+    }
+    for(int k=0;k<4;k++){
+        if(f.w[k]==0.f)continue;
+        add(grad+f.ij[k],move*f.w[k]);
+        add(count+f.ij[k],size*f.w[k]);
+    }
+}

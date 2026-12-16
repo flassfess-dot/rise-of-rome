@@ -42,7 +42,7 @@ class Kernels:
         self.module=ptr()
         self.check(self.driver.cuModuleLoadData(ct.byref(self.module),buf))
         self.functions={}
-        for name in ("project","depth","contour","contour_priority","atlas_coords","index_faces","crossings","distance_rows","distance_cols","ray_conflict","coverage_changes","fit_metric"):
+        for name in ("project","depth","contour","contour_priority","atlas_coords","index_faces","crossings","distance_rows","distance_cols","ray_conflict","coverage_changes","fit_metric","phase_colour_error","phase_colour_step"):
             func=ptr()
             self.check(self.driver.cuModuleGetFunction(ct.byref(func),self.module,name.encode()))
             self.functions[name]=func

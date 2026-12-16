@@ -79,7 +79,7 @@ def colour_mask(size,uv,faces,chosen):
     return allow
 
 
-def bake(seq,src,dest,parent,cart,mesh,active,guide=None):
+def bake(seq,src,dest,parent,cart,mesh,active,guide=None,previous=None,temporal=None):
     data=dest/"surface.glb"
     xyz,_,faces,uv,base=read_mesh(data)
     if cart:base=pixels(*read_glb(parent/"assembly.glb"))
@@ -91,6 +91,10 @@ def bake(seq,src,dest,parent,cart,mesh,active,guide=None):
         allow&=np.all(clean==base,axis=2)
     seed=base
     edit=allow
+    if previous is not None:
+        if cart or guide is not None:raise ValueError("Phase atlas on unsupported rig")
+        seed=pixels(*read_glb(previous/"walk.glb"))
+        if not np.array_equal(seed[~allow],base[~allow]):raise ValueError("Different protected colours")
     if guide is not None:
         # Keep the previous atlas outside the mobile region of the driver, including
         # the horse, floor and inner lining. The split cart uses its own lining.
@@ -99,7 +103,9 @@ def bake(seq,src,dest,parent,cart,mesh,active,guide=None):
         with np.load(src/"standing.npz") as p:driver=active&(p["roles"]=="Driver")
         edit=allow&colour_mask(len(base),uv,faces,driver[weld])
         if not edit.any():raise ValueError("No visible driver")
-    rays,raw=samples(seq,30,data,rows=seq.period,cap=seq.period*32*seq.orbit.canvas_size**2)
+    rays,raw,*linked_rays=samples(seq,30,data,rows=seq.period,cap=seq.period*32*seq.orbit.canvas_size**2,
+                                  temporal=temporal is not None)
+    if linked_rays:full=rays
     if raw.shape!=base.shape:raise ValueError("Different colour charts")
     # Keep rays which can influence at least one editable texel.
     mask=torch.as_tensor(edit,device=rays.device)
@@ -110,7 +116,10 @@ def bake(seq,src,dest,parent,cart,mesh,active,guide=None):
         selected.append(block[mask[y,x]|mask[y+1,x]|mask[y,x+1]|mask[y+1,x+1]])
     rays=torch.cat(selected)
     del selected
-    if guide is None:
+    if previous is not None:
+        limit=32
+        proposed=refine(seed,rays,passes=88,diffusion=.014,anchor=.00055,robust_floor=.59)
+    elif guide is None:
         limit=22
         proposed=refine(base,rays,passes=52,diffusion=.04,anchor=.002,robust_floor=1.6)
     else:
@@ -118,18 +127,27 @@ def bake(seq,src,dest,parent,cart,mesh,active,guide=None):
         proposed=refine(seed,rays,passes=128,diffusion=.015,anchor=.0005,robust_floor=.60)
     count=len(rays)
     tex=seed.copy()
-    tex[edit]=base[edit]+np.clip(proposed[edit].astype(int)-base[edit],-limit,limit)
-    if guide is not None:
+    anchor=seed if previous is not None else base
+    tex[edit]=anchor[edit]+np.clip(proposed[edit].astype(int)-anchor[edit],-limit,limit)
+    if guide is not None or previous is not None:
         from refine_silhouette_integer import integer_fit
-        tex=integer_fit(tex,rays,edit,base,limit,passes=3)
+        tex=integer_fit(tex,rays,edit,anchor,limit,passes=3)
         if not np.array_equal(tex[~edit],seed[~edit]):raise ValueError("Changed protected atlas")
     del rays
+    if linked_rays:
+        from refine_phase_colour import balance,Kernels
+        if previous is None:raise ValueError("Temporal correction requires a prior phase atlas")
+        tex=balance(Kernels(),full,linked_rays.pop(),tex,seed,allow,temporal,54,limit)
+        tex=integer_fit(tex,full,allow,seed,limit,passes=1)
+        del full
     torch.cuda.empty_cache()
     file=dest/"walk.glb"
     install(data,file,raw,tex,allow|(raw!=base).any(2))
     if not np.array_equal(pixels(*read_glb(file))[~allow],base[~allow]):
         raise ValueError("Repainted protected texels")
-    if (src/"correction.npz").is_file():
+    if previous is not None:
+        linked(data,file)
+    elif (src/"correction.npz").is_file():
         linked((src if cart else parent)/"walk.glb",file)
     else:
         from refine_silhouette_basis import verify_extension
@@ -139,6 +157,10 @@ def bake(seq,src,dest,parent,cart,mesh,active,guide=None):
     if guide is not None:
         report.update(previous=sha(guide/"assembly.glb"),driver_pixels=int(np.any(tex!=seed,axis=2).sum()),
                       permitted=int(edit.sum()),integer=True)
+    if previous is not None:
+        report.update(previous=sha(previous/"walk.glb"),changed=int(np.any(tex!=seed,axis=2).sum()),
+                      permitted=int(edit.sum()),integer=True)
+    if temporal is not None:report["temporal_weight"]=temporal
     return report,base,tex,allow
 
 
@@ -154,8 +176,9 @@ def run_blender(file,*args):
     if r.returncode:raise ValueError(r.stdout[-2000:])
 
 
-def dense_import(dest,seq,unit):
-    if dest.name=="trireme" or any((dest/f).is_file() for f in ("axle.json","basket.json","feature.json")):
+def dense_import(dest,seq,unit,*,components=False):
+    if (dest.name=="trireme" or (dest/"axle.json").is_file()
+            or (not components and any((dest/f).is_file() for f in ("basket.json","feature.json")))):
         run_blender("night_check.py",dest,seq.period,unit.ms,16)
         return
     import tempfile
@@ -229,7 +252,7 @@ def assembly(src,dest,parent,old,new,allow,unit,*,frame=None):
     save(dest/"split.json",dict(objects=proof,source=sha(out)))
     run_blender("refine_detach_blender.py",dest,dest,unit.ms)
 
-def export(row,unit,solution,dest):
+def export(row,unit,solution,dest,temporal=None):
     begin=time.monotonic()
     name=unit.name
     def log(*a):print(name,round(time.monotonic()-begin,1),*a,flush=True)
@@ -247,6 +270,7 @@ def export(row,unit,solution,dest):
     else:
         from refine_silhouette_basis import initialize,STATIC
         original,allowed=initialize(src,mesh,scale)
+    previous=None
     with np.load(solution/"correction.npz") as current:
         q,proposed=current["shape"],current["points"]
         initial=original["shape"]
@@ -255,15 +279,27 @@ def export(row,unit,solution,dest):
             with np.load(src/"standing.npz") as stored:roles=stored["roles"]
         if existing:allowed=editable(mesh.vertices,original["points"],initial,roles)
         elif name in STATIC and np.any(q!=q[:1]):raise ValueError("Shape must remain static")
-        if (not all(np.array_equal(original[k],current[k]) for k in ("base","scale","weights"))
-                or not np.array_equal(q[:,~allowed],initial[:,~allowed])
+        streams=("base","scale","weights")
+        if "phase_reference" in check:
+            from refine_phases import prior
+            if cart or not existing:raise ValueError("Expected standard corrective rig")
+            previous=prior(check,row,original,current,allowed)
+            streams=("base","scale")
+            initial=np.einsum("ij,jkl->ikl",original["weights"],initial)
+        if (not all(np.array_equal(original[k],current[k]) for k in streams)
+                or not np.allclose(q[:,~allowed],initial[:,~allowed],atol=1.e-6 if previous else 0.,rtol=0.)
                 or np.max(abs(proposed[:,~allowed]-original["points"][:,~allowed]),initial=0.)>.001):
             raise ValueError("Protected regions changed")
+    if temporal is not None and (previous is None or not 0.<temporal<=2.):
+        raise ValueError("Invalid temporal weight or missing reference")
     dest.mkdir(parents=True,exist_ok=False)
     for f in ("axle.json","basket.json","feature.json"):
         if (src/f).is_file():shutil.copyfile(src/f,dest/f)
     shutil.copyfile(solution/"correction.npz",dest/"correction.npz")
-    if existing:
+    if previous is not None:
+        from refine_phases import rebuild
+        rebuild(parent/"walk.glb",dest/"surface.glb",mesh,scale,q)
+    elif existing:
         update_shapes((src if cart else parent)/"walk.glb",dest/"surface.glb",mesh,scale,initial,q)
     else:
         from refine_correct_glb import write_shapes
@@ -279,14 +315,14 @@ def export(row,unit,solution,dest):
                 or check["overlay"]!=sha(solution/"projected.npy")
                 or any(sha(guide/f)!=v for f,v in source["files"].items())):
             raise ValueError("Different driver reference")
-    texture,old,new,mask=bake(seq,src,dest,parent,cart,mesh,allowed,guide)
+    texture,old,new,mask=bake(seq,src,dest,parent,cart,mesh,allowed,guide,previous,temporal)
     log("colour",texture)
     validate_export(dest,"walk")
     if check.get("rigid_check"):
         from refine_impact import confirm_rigid
         confirm_rigid(dest,unit.ms,check)
         save(dest/"rigid.json",check["rigid_check"])
-    dense_import(dest,seq,unit)
+    dense_import(dest,seq,unit,components=temporal is not None)
     geo=read(dest/"geometry.json")
     if (len(geo["crossing_pairs"])!=16*seq.period or max(geo["crossing_pairs"])
             or geo["topology"]["rest_crossing_pairs"] or geo["loop_error_m"]>1.e-5
@@ -302,7 +338,14 @@ def export(row,unit,solution,dest):
     if cart:
         from refine_cart_palette_review import painted
         before[:,:,2]=painted(parent,name)[1][:,:,1]
-    result=np.array([[metrics(a,b) for a,b in pairs(lib,seq,data,30,d)] for d in range(32)])
+    if temporal is not None:
+        from refine_phase_motion import replay as paired_motion,smoothness,summary as transitions
+        result=np.empty_like(before)
+        prior_values=np.asarray(read(previous/"scores.json")["values"])[:,:,1]
+        motion=paired_motion(lib,seq,playback(previous/"walk.glb"),data,prior_values,result)
+        np.save(dest/"transitions.npy",motion)
+    else:
+        result=np.array([[metrics(a,b) for a,b in pairs(lib,seq,data,30,d)] for d in range(32)])
     if not np.allclose([before[:,:,0].mean()*100,before[:,:,0].min()*100,before[:,:,2].mean()],
                        [float(row[j]) for j in (4,5,7)],atol=.000006,rtol=0.):
         raise ValueError("Reference score mismatch")
@@ -311,6 +354,11 @@ def export(row,unit,solution,dest):
             raise ValueError("Post-export silhouette mismatch")
         compare=np.asarray(read(guide/"scores.json")["values"])[:,:,1]
         if (result[:,:,0]<compare[:,:,0]).any():raise ValueError("Driver regression")
+    if "recovery" in check:
+        projection=solution/"projected.npy"
+        if (previous is None or sha(projection)!=check["recovery"]["projected"]
+                or not np.array_equal(result[:,:,0],np.load(projection))):
+            raise ValueError("Phase silhouette mismatch")
     delta=result-before
     def stats(r):
         score=r[:,:,0]
@@ -323,6 +371,16 @@ def export(row,unit,solution,dest):
     info=dict(name=name,source=row[-1],rig=src.parent.name,parent=row[1],fit=sha(solution/"fit.json"),
               summary=summary,texture=texture,replay=replay,seconds=time.monotonic()-begin,
               files={p.name:sha(p) for p in dest.iterdir() if p.is_file()})
+    if previous is not None:
+        from refine_silhouette_publish import evaluate
+        prior_values=np.asarray(read(previous/"scores.json")["values"])[:,:,1]
+        info["phase_reference"]=check["phase_reference"]
+        info["upgrade"]=evaluate(np.stack([prior_values,result],2))
+        if temporal is not None:
+            info["temporal"]=dict(all=transitions(motion),seam=transitions(motion[:,[-1]]),
+                                  before=smoothness(previous),after=smoothness(dest))
+            log("temporal",info["temporal"]["all"])
+        log("new vs previous",info["upgrade"])
     save(dest/"result.json",info)
     log("replayed",summary)
 
@@ -333,6 +391,7 @@ if __name__=="__main__":
     parser.add_argument("solution")
     parser.add_argument("output")
     parser.add_argument("names",nargs="+")
+    parser.add_argument("--temporal",type=float)
     args=parser.parse_args()
     light()
     units=discover(ASSETS)
@@ -343,10 +402,10 @@ if __name__=="__main__":
         solution=output_folder(args.solution,name)
         if dest.exists():
             proof=read(dest/"result.json")
-            if (proof["source"]!=row[-1] or proof["fit"]!=sha(solution/"fit.json")
+            if (proof["texture"].get("temporal_weight")!=args.temporal or proof["source"]!=row[-1] or proof["fit"]!=sha(solution/"fit.json")
                     or any(sha(dest/f)!=h for f,h in proof["files"].items())):
                 raise ValueError("Mismatched prior export")
             print("already exported",name,flush=True)
             continue
-        export(row,units[name],solution,dest)
+        export(row,units[name],solution,dest,args.temporal)
         torch.cuda.empty_cache()

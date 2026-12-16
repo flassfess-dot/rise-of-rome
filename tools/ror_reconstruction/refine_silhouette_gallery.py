@@ -51,7 +51,7 @@ def make(batch,before,output,names):
         print("verified",name,flush=True)
 
 
-def combine(batch,output):
+def combine(batch,output,*,sources=None):
     data,rows=inputs(batch)
     folder=output_folder(output,"review").parent
     dest=folder/"review.mp4"
@@ -71,6 +71,10 @@ def combine(batch,output):
             view=clip["view"],phase=clip["poster_phase"],movie=info["files"]["walk.mp4"],
             poster=info["files"][f'D{clip["view"]:02}.png'],version=record["version"],
             index=info["chapters"],summary=record["summary"]))
+        if "phase_update" in record:
+            update=record["phase_update"]
+            if info["reference"]!=update["previous"]:raise ValueError("Wrong video baseline")
+            chapters[-1].update(phase_update=update)
         if "incremental" in record:
             short=folder/"evidence"/(name+".mp4")
             if not short.is_file():raise ValueError("Missing incremental comparison")
@@ -101,6 +105,7 @@ def combine(batch,output):
             or info["height"]!=1080 or info["avg_frame_rate"]!="30/1"):raise ValueError(info)
     tmp.rename(dest)
     meta=dict(batch=batch,summary=data["summary"],chapters=chapters,stream=info,video=sha(dest),archive=data["archive"])
+    if sources:meta["evidence"]=sources
     extra=folder/"evidence/motion.json"
     if extra.exists():
         motion=read(extra)

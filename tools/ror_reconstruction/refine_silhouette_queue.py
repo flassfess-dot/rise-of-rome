@@ -24,12 +24,16 @@ def save_state(path,state):
 def run(args):
     units=discover(ASSETS)
     file,rows=entries(args.baseline)
+    prior={r[0]:r for r in entries(args.previous)[1]} if args.previous else {}
     missing=set(args.names)-{row[0] for row in rows}
     if missing:raise ValueError(f"Unknown units {missing}")
     plan=[]
     for row in rows:
         name=row[0]
         if args.names and name not in args.names:continue
+        if args.previous and ("chariot" in name or name in ("artifact","trireme","crocodile","stone_thrower")):
+            if name in args.names:raise ValueError("Not a phase-refinement rig: "+name)
+            continue
         parent=output_folder(row[1],name)
         if args.phase=="export" and not (output_folder(args.fit,name)/"fit.json").exists():continue
         if args.phase=="fit" and args.exclude and (output_folder(args.exclude,name)/"fit.json").exists():continue
@@ -61,15 +65,19 @@ def run(args):
         try:
             if not dest.exists():
                 if args.phase=="fit":
-                    fit(row,units[name],solution,args.steps,args.cap)
+                    fit(row,units[name],solution,args.steps,args.cap,margin=args.margin,
+                        previous=prior[name] if args.previous else None,smoothing=args.smoothing)
                 else:
-                    export(row,units[name],solution,dest)
+                    export(row,units[name],solution,dest,args.temporal)
             proof=read(marker)
             if proof["source"]!=row[-1]:raise ValueError("Different source")
             if args.phase=="fit":
                 if (proof["correction"]!=sha(dest/"correction.npz") or proof["steps"]!=args.steps
-                        or proof["cap"]!=args.cap):raise ValueError("Stale fit")
-            elif (proof["fit"]!=sha(solution/"fit.json")
+                        or proof["cap"]!=args.cap or proof.get("smoothing",0.)!=args.smoothing
+                        or proof.get("margin",.0007)!=args.margin
+                        or proof.get("phase_reference",{}).get("digest")!=
+                        (prior[name][-1] if args.previous else None)):raise ValueError("Stale fit")
+            elif (proof["texture"].get("temporal_weight")!=args.temporal or proof["fit"]!=sha(solution/"fit.json")
                     or any(sha(dest/f)!=h for f,h in proof["files"].items())):
                 raise ValueError("Stale export")
             state["results"][name]=dict(status="checked",sha=sha(marker),seconds=proof["seconds"])
@@ -94,11 +102,19 @@ if __name__=="__main__":
     parser.add_argument("fit")
     parser.add_argument("run_name")
     parser.add_argument("names",nargs="*")
+    parser.add_argument("--previous")
+    parser.add_argument("--smoothing",type=float,default=0.)
+    parser.add_argument("--margin",type=float,default=.0007)
     parser.add_argument("--steps",type=int,default=300)
     parser.add_argument("--cap",type=float,default=.48)
     parser.add_argument("--output")
     parser.add_argument("--exclude")
+    parser.add_argument("--temporal",type=float)
     opts=parser.parse_args()
+    if opts.temporal is not None and (opts.phase!="export" or not 0.<opts.temporal<=2.):
+        parser.error("Check temporal weight and export phase")
+    if not 0<=opts.smoothing<=40. or (opts.smoothing and not opts.previous):parser.error("Check smoothing")
+    if not 0<=opts.margin<=.01 or (opts.previous and opts.phase!="fit"):parser.error("Check fit options")
     if (opts.phase=="export")!=bool(opts.output) or not 0<opts.cap<1 or opts.steps<10:
         parser.error("Supply --output for export only and valid fit bounds")
     light()
