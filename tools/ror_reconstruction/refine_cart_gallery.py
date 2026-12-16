@@ -239,6 +239,16 @@ def gallery(out):
             if video["sources"][name]!=[proof["source"],proof["output"]] or video["views"]!=record["views"]:
                 raise ValueError("Overview from another assembly")
         overview='<a href="overview.mp4">Все три в движении</a>'
+    if (directory/"detail.json").is_file():
+        close=json.loads((directory/"detail.json").read_bytes())
+        proof=json.loads((directory/"chariot_archer"/"verified.json").read_bytes())
+        if (close["sources"]!=[proof["structure"]["trace"]["source"],proof["motion"]["glb"]]
+                or close["period"]!=45 or close["frames"]!=720 or set(close["views"])!=set(proof["views"])
+                or not {"detail.mp4","comparison.json"}<=set(close["files"])):
+            raise ValueError("Check close-up sources")
+        for file,digest in close["files"].items():
+            if sha(directory/file)!=digest:raise ValueError(f"{file} changed")
+        overview+='<a href="detail.mp4">Тетива в движении</a>'
     text=HTML.replace("%%OVERVIEW%%",overview).replace("%%UNITS%%",json.dumps(records,ensure_ascii=False)).replace("%%MODES%%",json.dumps(MODES,ensure_ascii=False))
     (directory/"index.html").write_text(text,encoding="utf-8")
     print(directory/"index.html",flush=True)

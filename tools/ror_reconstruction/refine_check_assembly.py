@@ -43,6 +43,40 @@ def check_hitch(source,meta,assembly,rig,raw,tags):
         return base
 
 
+def check_trace(src,previous,meta,assembly,rig,raw,pack):
+    import trimesh
+    from refine_trace_mesh import trace_record,reconstruct
+    from rig_gltf import read_mesh
+    stored=meta["trace"]
+    start,record,lines=trace_record(output_folder(stored["measurement"],src.name))
+    assert start==previous and all(stored[k]==v for k,v in record.items())
+    old=Skin.load(previous/"skin.npz")
+    parent=output_folder(meta["hitch"]["version"],src.name)
+    with np.load(previous/"standing.npz") as parts,np.load(previous/"correction.npz") as ref:
+        base=ref["base"]
+        faces=np.load(previous/"surface.npz")["f"]
+        labels=parts["roles"]
+        fitted=check_hitch(parent,meta,assembly,old,ref,labels)
+        mesh=trimesh.Trimesh(base,faces,process=False)
+        body,skin,shape,actual,keep=reconstruct(mesh,old,ref["shape"],ref["points"],labels,lines,record["radius"])
+        assert stored["vertices"]==len(body.vertices)-len(base)>0 and stored["removed"]==int((~keep).sum())
+        assert np.array_equal(body.vertices,raw["base"]) and np.array_equal(body.faces,np.load(src/"surface.npz")["f"])
+        assert np.array_equal(shape,raw["shape"]) and np.array_equal(ref["weights"],raw["weights"])
+        assert np.max(abs(actual-raw["points"]))<.001
+        assert np.array_equal(ref["points"],raw["points"][:,:len(base)])
+        assert np.array_equal(parts["index"][keep[:len(parts["index"])]],pack["index"])
+        for key in ["roles","used","floor","sole","inside"]:
+            assert np.array_equal(parts[key],pack[key][:len(base)])
+        assert np.all(pack["roles"][len(base):]=="Driver")
+        assert all(np.array_equal(getattr(rig,key),v) for key,v in vars(skin).items())
+        tex=read_mesh(previous/"walk.glb")[-1]
+        after=read_mesh(src/"walk.glb")[-1]
+        assert np.array_equal(after[:len(tex),:len(tex)],tex)
+        assert len(after)-len(tex)==meta["tile"]["trace_side"]==128
+        assert np.all(after[len(tex):,len(tex):]==record["colour"])
+        return fitted
+
+
 def check(name,version,output,compare=None):
     if not __debug__:raise RuntimeError("Run with checks enabled")
     root=ROOT/"experiments"
@@ -103,7 +137,9 @@ def check(name,version,output,compare=None):
             assert all(fit[key]==stats[key] for key in ("source","hash","evidence","before","after"))
             original=output_folder(stats.get("reference_version","coach_v627"),name)
             assert verified(original) and stats["hash"]==sha(fit_dir/"fit.npz") and stats["source"]==sha(original/"walk.glb")
-            if "hitch" in meta:
+            if "trace" in meta:
+                calibrated=check_trace(src,previous,meta,assembly,rig,raw,pack)
+            elif "hitch" in meta:
                 calibrated=check_hitch(previous,meta,assembly,rig,raw,tags)
             else:
                 assert original==previous and "Hitch" not in tags
@@ -117,6 +153,7 @@ def check(name,version,output,compare=None):
                 assert np.array_equal(fitted["reference"],ref["base"][selected])
                 assert np.array_equal(fitted["reference"]+fitted["delta"],calibrated[selected])
                 keep=np.isin(tags,["Deck","Wheel.R","Wheel.L"])|pack["sole"]
+                keep=np.flatnonzero(keep)
                 assert np.array_equal(ref["base"][keep],raw["base"][keep])
                 assert np.max(np.abs(raw["points"][:,keep]-ref["points"][:,keep]))<.001
         if name=="chariot_archer":

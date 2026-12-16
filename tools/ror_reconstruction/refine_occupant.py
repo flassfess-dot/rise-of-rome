@@ -28,7 +28,8 @@ from refine_impact import sweep
 from refine_cabin_color import paint_interior,separate_colours
 
 
-def run(unit,parent,version,coach=False,fit=None,harness=None):
+def run(unit,parent,version,coach=False,fit=None,harness=None,trace=None):
+    if trace and not harness:raise ValueError("Build the checked hitch before adding fine details")
     if harness and not fit:raise ValueError("Fit the frame before installing the harness")
     start=time.monotonic()
     name=unit.name
@@ -128,6 +129,19 @@ def run(unit,parent,version,coach=False,fit=None,harness=None):
         body,rig,points,tags,junction=upgrade(output_folder(harness,name),body,rig,adjusted,points,tags,k,scale)
         fixed_parts=np.isin(tags,["Deck","Frame","Rail","Body","Upright","Trim"])
         tick(("hitch",junction))
+    if trace:
+        from refine_trace_mesh import attach
+        reference_body=body
+        torch.cuda.empty_cache()
+        body,rig,adjusted,points,keep,stroke,bounds=attach(
+            output_folder(trace,name),body,rig,adjusted,points,tags,k,scale,tick)
+        n=stroke["vertices"]
+        tags=np.r_[tags,np.full(n,"Driver")]
+        inside=tags=="Driver"
+        sole,floor=np.pad(sole,(0,n)),np.pad(floor,(0,n))
+        used=np.r_[used,np.arange(n)+max(used[-1]+1,len(mesh.vertices))]
+        index=index[keep[:len(index)]]
+        tick(("trace",stroke))
     hits=sweep(k,body,rig,adjusted,128)
     tick(("full sweep",len(hits)))
     if len(hits):raise ValueError("Intersections at high sampling rate")
@@ -145,6 +159,7 @@ def run(unit,parent,version,coach=False,fit=None,harness=None):
         info["rigid_structure"]=int(fixed_parts.sum())
     if fit is not None:info["fit"]=calibration
     if harness:info["hitch"]=junction
+    if trace:info["trace"]=stroke
     save(dest/"standing.json",info)
     save(dest/"bounds.json",bounds)
     np.savez(dest/"standing.npz",index=index,used=used,inside=inside,sole=sole,floor=floor,removed_fixed=removed,**(dict(roles=tags) if coach else {}))
@@ -155,34 +170,39 @@ def run(unit,parent,version,coach=False,fit=None,harness=None):
     from refine_opening_uv import write
     torch.cuda.empty_cache()
     base=dest/"unpainted.glb"
-    original=write(src/"walk.glb",base,mesh,body,rig,adjusted,used,index,scale,extent=768 if coach else 512)
-    if coach:
-        from refine_frame import append_support
-        append_support(base,rig,j,scale)
+    if trace:
+        from refine_trace_mesh import export
+        tex,tile,settings=export(output_folder(stroke["version"],name),stroke,base,reference_body,
+                                 body,rig,adjusted,keep,scale)
+    else:
+        original=write(src/"walk.glb",base,mesh,body,rig,adjusted,used,index,scale,extent=768 if coach else 512)
+        if coach:
+            from refine_frame import append_support
+            append_support(base,rig,j,scale)
+        rays,raw=samples(seq,angle,base,rows=seq.period,cap=seq.period*32*seq.orbit.canvas_size**2)
+        settings=dict(passes=100,diffusion=.04,anchor=.002,robust_floor=1.6)
+        raw,covered=paint_interior(raw,base,body,inside,scale,original)
+        tex=refine(raw,rays,**settings)
+        wall=(rays[:,0]>=original/(len(tex)-1))&(rays[:,1]>=original/(len(tex)-1))
+        tile=dict(rays=int(wall.sum()),side=len(tex)-original,covered=covered)
+        tick(("visible",tile))
+        settings.update(all_visible=True,rays=len(rays))
+        observation=None
+        if fit is not None:
+            from refine_wood_color import support_map
+            evidence=support_map(rays,len(tex),original)
+            observation=tex,evidence
+            tile["measured_texels"]=int((evidence>=1.).sum())
+        del rays
+        torch.cuda.empty_cache()
+        tex,tile["interior"]=separate_colours(tex,base,body,inside,scale,original,name)
+        if coach:
+            from refine_wood_color import wood_texture
+            tex,tile["wood"]=wood_texture(tex,base,body,tags,scale,original,name,observation)
+        tick(("interior",tile["interior"]))
     error=replay_error(base,body,scale,points)
     if not error<=.008:raise ValueError("Incorrect animation after export")
     tick(("replayed",error))
-    rays,raw=samples(seq,angle,base,rows=seq.period,cap=seq.period*32*seq.orbit.canvas_size**2)
-    settings=dict(passes=100,diffusion=.04,anchor=.002,robust_floor=1.6)
-    raw,covered=paint_interior(raw,base,body,inside,scale,original)
-    tex=refine(raw,rays,**settings)
-    wall=(rays[:,0]>=original/(len(tex)-1))&(rays[:,1]>=original/(len(tex)-1))
-    tile=dict(rays=int(wall.sum()),side=len(tex)-original,covered=covered)
-    tick(("visible",tile))
-    settings.update(all_visible=True,rays=len(rays))
-    observation=None
-    if fit is not None:
-        from refine_wood_color import support_map
-        evidence=support_map(rays,len(tex),original)
-        observation=tex,evidence
-        tile["measured_texels"]=int((evidence>=1.).sum())
-    del rays
-    torch.cuda.empty_cache()
-    tex,tile["interior"]=separate_colours(tex,base,body,inside,scale,original,name)
-    if coach:
-        from refine_wood_color import wood_texture
-        tex,tile["wood"]=wood_texture(tex,base,body,tags,scale,original,name,observation)
-    tick(("interior",tile["interior"]))
     replace_atlas(base,dest/"walk.glb",tex)
     item=audit(seq,src,prev,dest,body,rig,plan,adjusted)
     tick(("fixed",item["errors_px"]))
@@ -204,6 +224,7 @@ if __name__=="__main__":
     parser.add_argument("--coach",action="store_true",help="Reconstruct frame and open painted compartment separately")
     parser.add_argument("--fit",help="Apply a checked multi-view fit to the rigid body")
     parser.add_argument("--harness",help="Rebuild the hitch on this verified fitted cart")
+    parser.add_argument("--trace",help="Measured narrow detail on the checked figure")
     args=parser.parse_args()
     version,name=args.case.split("/")
     device=os.environ.get("CUDA_VISIBLE_DEVICES")
@@ -211,4 +232,4 @@ if __name__=="__main__":
     if device is None:os.environ.pop("CUDA_VISIBLE_DEVICES",None)
     else:os.environ["CUDA_VISIBLE_DEVICES"]=device
     torch.set_num_threads(1)
-    run(discover(ASSETS)[name],version,args.version,args.coach,args.fit,args.harness)
+    run(discover(ASSETS)[name],version,args.version,args.coach,args.fit,args.harness,args.trace)

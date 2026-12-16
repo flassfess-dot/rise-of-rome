@@ -44,7 +44,7 @@ def field(seq,track,d):
     return images
 
 
-def overview(version,out):
+def overview(version,out,archer=None):
     base=output_folder(out,"chariot").parent
     target=base/"overview.mp4"
     if target.exists():raise FileExistsError(target)
@@ -53,7 +53,7 @@ def overview(version,out):
     data=[]
     source={}
     for name in UNITS:
-        src=output_folder(version,name)
+        src=output_folder(archer if name=="chariot_archer" and archer else version,name)
         if not verified(src):raise ValueError(name)
         path=src/"walk.glb"
         parts=json.loads((base/name/"parts.json").read_bytes())
@@ -115,6 +115,7 @@ if __name__=="__main__":
     parser=argparse.ArgumentParser()
     parser.add_argument("version")
     parser.add_argument("output")
+    parser.add_argument("--archer",help="Optional alternate checked version of chariot_archer")
     args=parser.parse_args()
     throttle(2)
-    overview(args.version,args.output)
+    overview(args.version,args.output,args.archer)
