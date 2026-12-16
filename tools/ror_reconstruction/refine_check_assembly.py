@@ -18,6 +18,31 @@ def read(path):
     return json.loads(path.read_bytes())
 
 
+def check_hitch(source,meta,assembly,rig,raw,tags):
+    import trimesh
+    from refine_hitch import rebuild,link_stats
+    record=meta["hitch"]
+    assert record["version"]==source.parent.name and record["source"]==sha(source/"walk.glb")
+    assert "Hitch" in assembly["nodes"] and meta["tile"]["wood"]["Hitch"]>0
+    with np.load(source/"standing.npz") as parts,np.load(source/"correction.npz") as ref:
+        base=ref["base"]
+        faces=np.load(source/"surface.npz")["f"]
+        mesh=trimesh.Trimesh(base,faces,process=False)
+        old=Skin.load(source/"skin.npz")
+        body,skin,points,roles,links=rebuild(mesh,old,ref["points"],parts["roles"],source.name)
+        assert np.array_equal(raw["base"],body.vertices) and np.array_equal(tags,roles)
+        assert np.array_equal(raw["shape"],ref["shape"]) and np.array_equal(raw["weights"],ref["weights"])
+        assert np.max(np.abs(points-raw["points"]))<.001
+        assert all(np.array_equal(getattr(rig,key),v) for key,v in vars(skin).items())
+        stats=link_stats(body,points,roles,links)
+        assert all(record[key]==val for key,val in stats.items())
+        assert len(links)==(1 if source.name=="scythed_chariot" else 2)
+        gaps=np.array([r["tip_distance_px"] for r in assembly["values"]])
+        assert gaps.shape==(46,len(links)) and 0.<gaps.min()<=gaps.max()<1.
+        assembly.update(hitch_min_px=float(gaps.min()),hitch_max_px=float(gaps.max()))
+        return base
+
+
 def check(name,version,output,compare=None):
     if not __debug__:raise RuntimeError("Run with checks enabled")
     root=ROOT/"experiments"
@@ -76,15 +101,21 @@ def check(name,version,output,compare=None):
             fit_dir=output_folder(fit["version"],name)
             stats=read(fit_dir/"fit.json")
             assert all(fit[key]==stats[key] for key in ("source","hash","evidence","before","after"))
-            assert stats["hash"]==sha(fit_dir/"fit.npz") and stats["source"]==sha(previous/"walk.glb")
+            original=output_folder(stats.get("reference_version","coach_v627"),name)
+            assert verified(original) and stats["hash"]==sha(fit_dir/"fit.npz") and stats["source"]==sha(original/"walk.glb")
+            if "hitch" in meta:
+                calibrated=check_hitch(previous,meta,assembly,rig,raw,tags)
+            else:
+                assert original==previous and "Hitch" not in tags
+                calibrated=raw["base"]
             assert fit["before"]<fit["after"] and old["after"]["mean"]<record["after"]["mean"]
             assert 0<fit["offset_px"]<18 and meta["tile"]["measured_texels"]>0
-            with np.load(fit_dir/"fit.npz") as fitted,np.load(previous/"correction.npz") as ref:
+            with np.load(fit_dir/"fit.npz") as fitted,np.load(original/"correction.npz") as ref:
                 selected=fitted["vertex"]
-                assert np.array_equal(selected,np.flatnonzero(np.isin(tags,FIXTURES)))
-                assert len(selected)==fit["vertices"] and np.array_equal(tags[selected],fitted["labels"])
+                assert np.array_equal(selected,np.flatnonzero(np.isin(tags,FIXTURES+("Hitch",))))
+                assert len(selected)==fit["vertices"] and np.array_equal(np.where(tags=="Hitch","Frame",tags)[selected],fitted["labels"])
                 assert np.array_equal(fitted["reference"],ref["base"][selected])
-                assert np.array_equal(fitted["reference"]+fitted["delta"],raw["base"][selected])
+                assert np.array_equal(fitted["reference"]+fitted["delta"],calibrated[selected])
                 keep=np.isin(tags,["Deck","Wheel.R","Wheel.L"])|pack["sole"]
                 assert np.array_equal(ref["base"][keep],raw["base"][keep])
                 assert np.max(np.abs(raw["points"][:,keep]-ref["points"][:,keep]))<.001

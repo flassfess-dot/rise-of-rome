@@ -28,7 +28,8 @@ from refine_impact import sweep
 from refine_cabin_color import paint_interior,separate_colours
 
 
-def run(unit,parent,version,coach=False,fit=None):
+def run(unit,parent,version,coach=False,fit=None,harness=None):
+    if harness and not fit:raise ValueError("Fit the frame before installing the harness")
     start=time.monotonic()
     name=unit.name
     coach=coach or fit is not None or name!="chariot_archer"
@@ -122,6 +123,11 @@ def run(unit,parent,version,coach=False,fit=None):
         from refine_cart_fit import apply_fit
         body,points,calibration=apply_fit(output_folder(fit,name),body,rig,adjusted,points,tags,j,k,scale)
         tick(("cabinet",calibration))
+    if harness:
+        from refine_hitch import upgrade
+        body,rig,points,tags,junction=upgrade(output_folder(harness,name),body,rig,adjusted,points,tags,k,scale)
+        fixed_parts=np.isin(tags,["Deck","Frame","Rail","Body","Upright","Trim"])
+        tick(("hitch",junction))
     hits=sweep(k,body,rig,adjusted,128)
     tick(("full sweep",len(hits)))
     if len(hits):raise ValueError("Intersections at high sampling rate")
@@ -138,6 +144,7 @@ def run(unit,parent,version,coach=False,fit=None):
         info["roles"]={key:int((tags==key).sum()) for key in np.unique(tags)}
         info["rigid_structure"]=int(fixed_parts.sum())
     if fit is not None:info["fit"]=calibration
+    if harness:info["hitch"]=junction
     save(dest/"standing.json",info)
     save(dest/"bounds.json",bounds)
     np.savez(dest/"standing.npz",index=index,used=used,inside=inside,sole=sole,floor=floor,removed_fixed=removed,**(dict(roles=tags) if coach else {}))
@@ -196,6 +203,7 @@ if __name__=="__main__":
     parser.add_argument("--version",required=True)
     parser.add_argument("--coach",action="store_true",help="Reconstruct frame and open painted compartment separately")
     parser.add_argument("--fit",help="Apply a checked multi-view fit to the rigid body")
+    parser.add_argument("--harness",help="Rebuild the hitch on this verified fitted cart")
     args=parser.parse_args()
     version,name=args.case.split("/")
     device=os.environ.get("CUDA_VISIBLE_DEVICES")
@@ -203,4 +211,4 @@ if __name__=="__main__":
     if device is None:os.environ.pop("CUDA_VISIBLE_DEVICES",None)
     else:os.environ["CUDA_VISIBLE_DEVICES"]=device
     torch.set_num_threads(1)
-    run(discover(ASSETS)[name],version,args.version,args.coach,args.fit)
+    run(discover(ASSETS)[name],version,args.version,args.coach,args.fit,args.harness)

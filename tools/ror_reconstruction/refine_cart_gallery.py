@@ -34,7 +34,7 @@ def stills(name,version,out):
     part=tags[faces[:,0]]
     actor=part=="Driver"
     masks=[np.ones(len(part),bool),~actor,actor,part=="Body",
-           np.isin(part,["Deck","Frame","Drawbar"]),~np.isin(part,["Body","Rail","Upright","Trim"])]
+           np.isin(part,["Deck","Frame","Hitch","Drawbar"]),~np.isin(part,["Body","Rail","Upright","Trim"])]
     if not all(m.any() for m in masks):raise ValueError("Missing component")
     # Use the same camera and crop for the original, assembly, and each isolation.
     # Supersampling is only for the viewer. Published scores use native sprite resolution.
@@ -149,6 +149,7 @@ function choose(i){
   block=0;el('repeat').setAttribute('aria-pressed',loop=false);el('slow').setAttribute('aria-pressed',false);
   film.playbackRate=1;active('jump',block);
   el('stat').textContent=r.nodes+' объектов на одном скелете. Среднее совпадение силуэта с оригиналом у предыдущей модели '+fmt(r.previous)+', у новой '+fmt(r.now)+'. Средняя ошибка цвета RGB у прежней модели '+r.oldColor.toFixed(2).replace('.',',')+', у новой '+r.color.toFixed(2).replace('.',',')+'.';
+  if(r.hitch!=null)el('stat').textContent+=' Максимальный зазор на конце сцепки за цикл составил '+r.hitch.toFixed(2).replace('.',',')+' пикселя исходного изображения.';
   el('note').textContent=i===0?'Чтобы проверить лук, по очереди выберите «Возница» и «Без возницы». Вся дуга должна оставаться с человеком. Участок у руки восстановлен по проекциям, оба конца сохранены из прошлой модели.':'В режиме «Рама и пол» убраны кузов, возница, колёса и лошади. Обратите внимание на форму открытой задней части и на крепление переднего борта.';
   paint()
 }
@@ -201,7 +202,7 @@ def gallery(out):
         names={"Wooden frame":"деревянная рама","Wooden floor":"настил","Driver":"возница с предметом в руке",
                "Painted box":"окрашенный кузов","Wheel.R rim":"правое колесо","Wheel.L rim":"левое колесо",
                "Horse":"лошадь","Hubs":"пара ступиц","Handrail":"поручень","Trim":"отделка",
-               "Supports":"группа накладок","Drawbar":"дышло","Horse.L":"левая лошадь","Horse.R":"правая лошадь"}
+               "Supports":"группа накладок","Drawbar":"дышло","Hitch":"сцепка","Horse.L":"левая лошадь","Horse.R":"правая лошадь"}
         details=[]
         for row in errors["views"]:
             k=int(np.argmax(row["excess"]))
@@ -223,7 +224,8 @@ def gallery(out):
             focus.append([*np.rint(pos-124.).clip(0,still["tiles"]-248).astype(int).tolist(),248])
         records.append(dict(name=name,title=title,focus=focus,errors=details,views=verification["views"],nodes=len(rec["nodes"]),
             previous=verification["previous"]["mean"],now=verification["current"]["mean"],
-            oldColor=verification["previous"]["rgb_mae"],color=verification["current"]["rgb_mae"],gap=rec["minimum"],size=still["tiles"]))
+            oldColor=verification["previous"]["rgb_mae"],color=verification["current"]["rgb_mae"],gap=rec["minimum"],
+            hitch=rec.get("hitch_max_px"),size=still["tiles"]))
     overview=""
     if (directory/"overview.json").is_file():
         video=json.loads((directory/"overview.json").read_bytes())

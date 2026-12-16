@@ -52,7 +52,7 @@ def surface_finish(value,target,mask,role,edge):
     out=value.astype(float).copy()
     # Isolated subpixel colour estimates may alternate abruptly between adjacent
     # texels. Keep the high-frequency component of panel paint and soften timber.
-    code=np.where((role==2)&edge,7,role)
+    code=np.where((role==2)&edge,8,role)
     for k in np.unique(code):
         use=code==k
         if k==1:
@@ -72,8 +72,8 @@ def surface_finish(value,target,mask,role,edge):
         out[use]=smooth+(value[use]-smooth)*detail
         # The thin rim must not share the base's colour or catch blue cloth
         # across an occlusion. Preserve the edge profile in surface coordinates.
-        if k in (3,7):out[use]=.64*out[use]+.34*target[use]
-        if k in (4,5):out[use]=.71*out[use]+.21*target[use]
+        if k in (3,8):out[use]=.64*out[use]+.34*target[use]
+        if k in (4,5,7):out[use]=.71*out[use]+.21*target[use]
     return out
 
 
@@ -87,7 +87,7 @@ def wood_texture(tex,path,mesh,roles,scale,start,name,observation=None):
     pos=mesh.vertices[ids]
     normals=mesh.vertex_normals[ids]
     tags=roles[ids]
-    pal=["Deck","Body","Rail","Frame","Upright","Trim"]
+    pal=["Deck","Body","Rail","Frame","Upright","Trim","Hitch"]
     kind=np.zeros(len(ids))
     for j,k in enumerate(pal,1):kind[tags==k]=j
     mask=kind[faces[:,0]]>0
@@ -131,7 +131,9 @@ def wood_texture(tex,path,mesh,roles,scale,start,name,observation=None):
     if name=="chariot_archer":detail*=.99+.19*cos(z*.65)
     target[panel]=np.array([39.,40.,200.])*detail[panel,None]
     target[edge]=colour
-    timber=role==4
+    fitting=(role==7)&(name!="chariot")
+    target[fitting]=[74.,73.,77.]
+    timber=(role==4)|((role==7)&~fitting)
     target[timber]=[153.,100.,53.]*wood[timber,None]
     rack=role==5
     front=y<49.
@@ -157,7 +159,7 @@ def wood_texture(tex,path,mesh,roles,scale,start,name,observation=None):
     value=target+np.clip(current-target,-95,95)*fade[:,None]
     if observation is not None:
         source,support=observation
-        neutral=(panel&edge&metal)|((role==6)&front)
+        neutral=fitting|(panel&edge&metal)|((role==6)&front)
         value=observed_finish(target,source[y0,x0].astype(float),support[m],panel,edge,
                               rack|timber,neutral)
         value=surface_finish(value,target,m,role,edge)

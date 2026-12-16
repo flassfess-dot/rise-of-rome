@@ -30,6 +30,7 @@ def check(src,dest,ms):
         inside=pack["inside"]
         sole=pack["sole"]
         floor=pack["floor"]
+    hitch=json.loads((src/"standing.json").read_bytes()).get("hitch")
     labels=np.load(dest/"groups.npz")["group"]
     nearest=KDTree(len(v))
     for i,pt in enumerate(v):nearest.insert(pt,i)
@@ -72,6 +73,12 @@ def check(src,dest,ms):
     indices=np.flatnonzero(belly[lookup])
     output=[]
     _,select=np.unique(lookup,return_index=True)
+    if hitch:
+        names=[part["name"] for part in parts]
+        caps=np.asarray(hitch["caps"],dtype=int)
+        hitch_faces=faces[names.index(hitch["target"])]
+        if (caps.shape!=(1 if src.name=="scythed_chariot" else 2,13)
+                or np.any(labels[caps]!=names.index("Hitch"))):raise ValueError("Invalid hitch sockets")
     for i in range(len(poses)+1):
         set_time(scene,i*ms)
         pts=np.vstack([coordinates(o.evaluated_get(graph)) for o in objects])
@@ -93,6 +100,12 @@ def check(src,dest,ms):
         output.append(dict(phase=i,max_error_px=float(deviation),crossings=len(hits),
                      gap_min_mm=float(gap.min()*1000),gap_max_mm=float(gap.max()*1000),
                      floor_distance_mm=float(error*1000),waist_vertices_min_mm=float(min(distances)*1000)))
+        if hitch:
+            # Distances in original sprite pixels from the imported end caps to the moving target.
+            tree=BVHTree.FromPolygons(pts,hitch_faces,all_triangles=True)
+            clearance=[min(tree.find_nearest(p[q])[3] for q in side)/scale for side in caps]
+            if not 0.<min(clearance)<=max(clearance)<1.:raise ValueError(f"Open hitch at {i}: {clearance}")
+            output[-1]["tip_distance_px"]=clearance
     if any(s["crossings"] or not 1.94<s["gap_min_mm"]<=s["gap_max_mm"]<2.02 for s in output):
         raise ValueError(f"Assembly motion {output[:2]}")
     report=dict(joints=len(arm.data.bones),nodes=list(meshes),frames=len(poses),values=output,
