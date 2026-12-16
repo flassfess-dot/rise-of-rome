@@ -81,7 +81,23 @@ def publish(src,model,report,movie,ref,dest):
         png=BytesIO()
         Image.fromarray(stage.plate).save(png,format="PNG",compress_level=2)
         pack[1]["contact"]=encode(png.getvalue())
-    positions=np.rint(stage.positions*64)
+    motion=stage.positions
+    if "previous" in rec:
+        prior=output_folder(rec["parent"],src.name)
+        original=output_folder(rec["previous"],src.name)
+        if any(s!=sha(original/"actors.json") for s in (check["previous"],film["reference"])):
+            raise ValueError("Check prior horse")
+        old=Stage(prior,original)
+        ids,tri,uv,image=old.actors["horse"]
+        unique,index=np.unique(ids,return_inverse=True)
+        png=BytesIO()
+        Image.fromarray(image).save(png,format="PNG",compress_level=2)
+        pack.append(dict(actor="previous",uv=encode(uv.astype("<f4")),ids=encode((index+motion.shape[1]).astype("<u4")),
+                         tri=encode(tri.astype("<u4")),atlas=encode(png.getvalue())))
+        motion=np.concatenate([motion,old.positions[:,unique]],axis=1)
+        for v in views["views"]:
+            v["detail"]=(v["offset"]+(np.asarray(v["basis"])@np.array([0.,-33.,68.]))[:2]).tolist()
+    positions=np.rint(motion*64)
     if abs(positions).max()>=32767:raise ValueError("Pose exceeds playback range")
     data=dict(actors=pack,motion=encode(positions.astype("<i2")),count=positions.shape[1],views=views["views"],
               paths={key:link(model/(key+".glb")) for key in ["horse","chariot","archer","assembly"]},

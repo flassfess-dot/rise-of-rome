@@ -18,6 +18,7 @@ button[aria-pressed=true]{background:#193a3c;color:var(--mint);border-color:#437
 button[aria-pressed=false]{color:var(--muted)}
 button[aria-pressed=true].layer:before{content:'✓  '}
 button[aria-pressed=false].layer:before{content:'○  '}
+[hidden]{display:none!important}
 header,nav,.row,.spread,footer{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 header,.spread{justify-content:space-between}
 .controls{margin:14px 0}
@@ -49,7 +50,8 @@ figcaption{position:absolute;left:12px;top:10px;font-size:15px;letter-spacing:.1
 <button class="layer" data-bit="1" aria-pressed="true">Конь с упряжью</button>
 <button class="layer" data-bit="2" aria-pressed="true">Колесница</button>
 <button class="layer" data-bit="4" aria-pressed="true">Лучник</button>
-<button id="all">В сборе</button></nav>
+<button id="all">В сборе</button><button id="solo" hidden>Только конь</button></nav>
+<nav id="variants" aria-label="Версия коня" hidden><button id="was" aria-pressed="false">До</button><button id="now" aria-pressed="true">После</button></nav>
 <nav aria-label="Масштаб"><button id="whole" aria-pressed="false">Целиком</button>
 <button id="detail" aria-pressed="true">Крупно · рама</button></nav>
 </div>
@@ -86,20 +88,29 @@ figcaption{position:absolute;left:12px;top:10px;font-size:15px;letter-spacing:.1
 const D=__DATA__;
 const $=id=>document.getElementById(id);
 let d=24,t=8,bits=7,zoom=true,playing=true,normal=false,last=0;
+const gait=D.actors.length===4;
+let previous=false;
+if(gait){
+ document.title='Конь колесницы · До и после';
+ $('solo').hidden=$('variants').hidden=false;
+ $('press').textContent='Кнопки «До» и «После» меняют коня в текущей позе. Пробел ставит на паузу, стрелки ← → меняют ракурс.';
+ $('detail').textContent='Крупно · конь';
+ bits=1;
+}
 const fmt=n=>String(n).padStart(2,'0'), flag=(el,b)=>el.setAttribute('aria-pressed',String(b));
 const names={horse:'Конь с упряжью',chariot:'Колесница с оглоблями',archer:'Лучник',assembly:'Вся сборка'};
 for(const [id,url] of Object.entries(D.paths)){
  const a=document.createElement('a');a.textContent=names[id];a.href=url;a.className='btn';a.download=id+'.glb';$('download').append(a);
 }
 const movie=$('movie');movie.src=D.video;movie.poster=D.poster;$('videoLink').href=D.video;
-const titles={compare:'Сравнение',parts:'Детали',rear:'Рама'};
+const titles={compare:'Сравнение',parts:'Детали',rear:'Рама',stride:'Сборка',horse:'Конь'};
 for(const part of D.chapters){
  const btn=document.createElement('button');btn.textContent=titles[part.kind]+' · D'+fmt(part.view);
  btn.onclick=()=>{movie.currentTime=part.start;movie.play().catch(()=>{});};$('cuts').append(btn);
 }
 movie.ontimeupdate=()=>[...$('cuts').children].forEach((el,i)=>flag(el,i===Math.min(D.chapters.length-1,Math.floor(movie.currentTime/3))));
 const pct=x=>(100*x).toFixed(2).replace('.',',')+'%';
-$('audit').textContent='В просмотрщике показаны положения вершин после импорта в Blender. На D24 конь виден через раму во всех 45 фазах. Совпадение силуэта со спрайтом по 1 440 кадрам — '+pct(D.summary.before.mean)+' до разделения и '+pct(D.summary.after.mean)+' после.';
+$('audit').textContent='В просмотрщике показаны положения вершин после импорта в Blender. На D24 конь виден через раму во всех 45 фазах. Совпадение силуэта со спрайтом по 1 440 кадрам — '+pct(D.summary.before.mean)+(gait?' до замены коня и ':' до разделения и ')+pct(D.summary.after.mean)+' после.';
 const raw=s=>{const b=atob(s),x=new Uint8Array(b.length);for(let i=0;i<b.length;i++)x[i]=b.charCodeAt(i);return x.buffer};
 function photo(url){return new Promise((ok,fail)=>{const a=new Image();a.onload=()=>ok(a);a.onerror=()=>fail(new Error(url.slice(-30)));a.src=url})}
 function error(e){$('live').hidden=true;$('bad').hidden=false;$('bad').textContent='Для просмотра моделей нужен WebGL 2. Ниже доступны видео и файлы GLB.';console.error(e)}
@@ -167,7 +178,7 @@ async function start(){
  let sheet=null,ready=-1;
  function paint(){
     if(!sheet||ready!==d)return;
-    const v=D.views[d],s=zoom?2.45:1;
+    const v=D.views[d],s=zoom?(gait?1.98:2.45):1;
     const [x,y]=zoom?v.detail:[224,192];
     const a=224-x*s,b=192-y*s;
     ctx.clearRect(0,0,896,768);
@@ -178,7 +189,8 @@ async function start(){
     gl.uniform2f(locations[3],v.offset[0]+.5-x,v.offset[1]+.5-y);
     gl.uniform1f(locations[4],s);
     actors.forEach(({pos,ids,vao,vb,tex,lit,count},i)=>{
-        if(!(bits&(1<<i)))return;
+        if(i===3||i===0){if(!(bits&1)||previous!==(i===3))return;}
+        else if(!(bits&(1<<i)))return;
         for(let j=0;j<ids.length;j++){
             const start=(D.count*t+ids[j])*3;
             pos[j*3]=motion[start]/64;
@@ -192,6 +204,8 @@ async function start(){
     });
     $('phase').textContent=fmt(t+1)+' / 45';$('timeline').value=t+1;
     $('label').textContent=['Всё скрыто','Конь','Колесница','Без лучника','Лучник','Без колесницы','Без коня','Сборка'][bits];
+    if(gait&&(bits&1))$('label').textContent+=previous?' · до':' · после';
+    flag($('was'),previous);flag($('now'),!previous);
     flag($('detail'),zoom);flag($('whole'),!zoom);
     document.querySelectorAll('.layer').forEach(el=>flag(el,Boolean(bits&Number(el.dataset.bit))));
  }
@@ -212,6 +226,9 @@ async function start(){
  $('toggle').onclick=()=>play(!playing);
  $('next').onclick=()=>step(t+1);$('prev').onclick=()=>step(t-1);
  $('cw').onclick=()=>change(d+1);$('ccw').onclick=()=>change(d-1);
+ $('solo').onclick=()=>{bits=1;paint()};
+ $('was').onclick=()=>{bits|=1;previous=true;paint()};
+ $('now').onclick=()=>{bits|=1;previous=false;paint()};
  $('all').onclick=()=>{bits=7;paint()};
  $('speed').onclick=()=>{normal=!normal;$('speed').textContent=normal?'Скорость игры':'15 фаз/с';last=0};
  $('detail').onclick=()=>{zoom=true;paint()};$('whole').onclick=()=>{zoom=false;paint()};

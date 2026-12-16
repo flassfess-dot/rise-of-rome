@@ -22,10 +22,17 @@ ORDER=[(24,"rear"),(0,"parts"),(24,"compare"),(25,"rear"),(23,"rear"),(21,"compa
        (20,"compare"),(28,"compare"),(24,"parts")]
 
 
+GAIT=[(24,"horse"),(20,"horse"),(16,"horse"),(0,"horse"),(28,"horse"),(24,"rear"),
+      (24,"stride"),(25,"stride"),(23,"stride"),(20,"stride"),(16,"stride"),(0,"stride"),
+      (28,"stride"),(8,"stride"),(0,"parts")]
+
+
 def poster(shots,d,t,kind,wide,close):
     page=Image.new("RGB",(1920,1080),BG)
     pen=ImageDraw.Draw(page)
     title,labels={
+        "horse":("Круп и задние ноги",["Конь до правки","Конь после правки","Оригинал в игре","В сборе"]),
+        "stride":("Конь в упряжке",["Оригинал","До правки","После правки","Конь отдельно"]),
         "parts":("Три отдельные модели",["Конь с упряжью","Колесница с оглоблями","Лучник","В сборе"]),
         "rear":("Вид через раму",["Оригинал","Колесница","Добавили коня","Добавили лучника"]),
         "compare":("Сравнение с игрой",["Оригинал","До разделения","Собрано из трёх GLB","Без лучника"])}[kind]
@@ -34,7 +41,7 @@ def poster(shots,d,t,kind,wide,close):
     pen.line((32,76,1888,76),"#32465b",width=3)
     pen.line((32,76,32+1856*(t+1)/45,76),NEW,width=3)
     for i,(x,im,text) in enumerate(zip(COLS,shots,labels,strict=True)):
-        pen.text((x,96),text,NEW if i==(2 if kind=="compare" else 3) else INK,font=font(26,True))
+        pen.text((x,96),text,NEW if i==({"horse":1,"compare":2,"stride":2}.get(kind,3)) else INK,font=font(26,True))
         pen.rectangle((x,142,x+447,437),fill="#213041")
         full=im.crop(wide)
         s=min(446/full.width,294/full.height)
@@ -62,11 +69,15 @@ def movie(src,model,dest):
     rec=checked(model,"actors.json")
     scene=Stage(src,model)
     prior=output_folder(rec["parent"],src.name)
-    before=playback(prior/"walk.glb")
+    gait="previous" in rec
+    if gait:
+        previous=output_folder(rec["previous"],src.name)
+        before=Stage(prior,previous)
+    else:before=playback(prior/"walk.glb")
     seq=scene.seq
     o=seq.orbit
     _,off=cameras(seq)
-    data=np.asarray(read(src/"scores.json")["values"])
+    if not gait:data=np.asarray(read(src/"scores.json")["values"])
     dest.mkdir(exist_ok=False,parents=True)
     file=dest/"models.mp4"
 
@@ -77,13 +88,17 @@ def movie(src,model,dest):
     book=[]
     files={}
     with subprocess.Popen(cmd,stdin=subprocess.PIPE,env=encoder_environment()) as stream:
-        for d,kind in ORDER:
+        for d,kind in (GAIT if gait else ORDER):
             q=scene.projected(d)
             lo=np.floor(q[:,:,:2].min((0,1))-10.).astype(int)
             hi=np.ceil(q[:,:,:2].max((0,1))+11.).astype(int)
             wide=tuple(np.r_[lo,hi])
             x,y=np.int32(np.array(o.anchor)+.5)+off[d]+[24,11]
             close=(x,y,x+112,y+138)
+            if kind in ("horse","stride"):
+                c=np.asarray(o.anchor)+(o.basis(d,30)@np.array([0.,-37.,69.]))[:2]
+                x,y=np.rint(c-[78.,96.]).astype(int)
+                close=(x,y,x+156,y+192)
             if kind=="parts":
                 close=[]
                 for name in ("horse","chariot","archer",None):
@@ -91,11 +106,17 @@ def movie(src,model,dest):
                     close.append(tuple(np.r_[np.floor(a.min((0,1))-3),np.ceil(a.max((0,1))+4)].astype(int)))
             key=kind+f"_{d:02}.png"
             book.append(dict(view=d,start=len(book)*3,kind=kind,poster=key,phase=9))
-            for t,(ref,old) in enumerate(pairs(scene.lib,seq,before,30,d)):
+            if gait:
+                original=before.projected(d)
+                frames=((seq.frame(d,t),before.draw(original[t])) for t in range(45))
+            else:frames=pairs(scene.lib,seq,before,30,d)
+            for t,(ref,old) in enumerate(frames):
                 obj=scene.draw(q[t])
-                if abs(metrics(ref,old)[0]-data[d,t,0,0])>1.e-6:raise ValueError("Wrong baseline")
-                if abs(metrics(ref,obj)[0]-data[d,t,1,0])>.0006:raise ValueError("Wrong pose")
-                if kind=="parts":shots=[scene.draw(q[t],k) for k in (1,2,4)]+[obj]
+                if not gait and abs(metrics(ref,old)[0]-data[d,t,0,0])>1.e-6:raise ValueError("Wrong baseline")
+                if not gait and abs(metrics(ref,obj)[0]-data[d,t,1,0])>.0006:raise ValueError("Wrong pose")
+                if kind=="horse":shots=[before.draw(original[t],1),scene.draw(q[t],1),ref,obj]
+                elif kind=="stride":shots=[ref,old,obj,scene.draw(q[t],1)]
+                elif kind=="parts":shots=[scene.draw(q[t],k) for k in (1,2,4)]+[obj]
                 elif kind=="rear":shots=[ref,scene.draw(q[t],2),scene.draw(q[t],3),obj]
                 else:shots=[ref,old,obj,scene.draw(q[t],3)]
                 page=poster([Image.fromarray(np.asarray(pic)) for pic in shots],d,t,kind,wide,close)
@@ -113,7 +134,7 @@ def movie(src,model,dest):
             or meta["avg_frame_rate"]!="30/1" or float(meta["duration"])!=len(book)*3):
         raise ValueError("Incomplete footage")
     files[file.name]=sha(file)
-    save(dest/"video.json",dict(files=files,chapters=book,stream=meta,reference=sha(prior/"walk.glb"),
+    save(dest/"video.json",dict(files=files,chapters=book,stream=meta,reference=sha(previous/"actors.json") if gait else sha(prior/"walk.glb"),
                                 model=sha(model/"actors.json")))
     print(meta,flush=True)
 
