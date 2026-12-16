@@ -188,18 +188,23 @@ def publish(folder,stem,scene,binary,atlas):
                 channels=len(t["animations"][0]["channels"]),sha256=sha(file))
 
 
-def export(edition,name):
+def export(edition,name,lining=False):
     folder=output_folder(edition,name)
     src,_,info,atlas=painted(folder,name)
     if "grain" not in info:raise ValueError("Check floor atlas")
     scene,data=read_glb(folder/"assembly.glb")
     fresh,changed=platform(src,scene,data,atlas,info)
+    extra={}
+    if lining:
+        from refine_lining import repaint
+        fresh,details=repaint(src,scene,data,fresh,info)
+        extra["lining"]=details
     records={key:publish(folder,key,scene,data,atlas if key=="driver" else fresh) for key in ("driver","cart")}
     if (records["driver"]["meshes"]!=["Driver"] or "Driver" in records["cart"]["meshes"]
             or set(records["cart"]["meshes"]+["Driver"])!=set(info["parts"])):
         raise ValueError("Incorrect partition")
     save(folder/"split.json",dict(source=info["files"]["assembly.glb"],geometry=info["geometry"],
-                                  objects=records,changed=changed))
+                                  objects=records,changed=changed,**extra))
     print("Partition",name,records,changed,flush=True)
 
 
@@ -223,8 +228,9 @@ if __name__=="__main__":
     parser.add_argument("edition")
     parser.add_argument("names",nargs="+",choices=tuple(UNITS))
     parser.add_argument("--stage",choices=["export","check","both"],default="both")
+    parser.add_argument("--lining",action="store_true",help="Reconstruct hidden interior bands in the empty cart")
     args=parser.parse_args()
     throttle(1)
     for name in args.names:
-        if args.stage!="check":export(args.edition,name)
+        if args.stage!="check":export(args.edition,name,args.lining)
         if args.stage!="export":check(args.edition,name)

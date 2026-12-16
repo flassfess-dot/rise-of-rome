@@ -135,7 +135,7 @@ function switcher(where,items,choose) {
 }
 function active(name,idx){[...el(name).children].forEach((b,j)=>b.setAttribute('aria-pressed',j===idx))}
 function draw(name,idx) {
-  const source=units[unit].separate&&(idx===3||(!shadow&&(idx===2||idx===5)))?'piece':'turn';
+  const source=units[unit].separate&&(idx===3||(!shadow&&(idx===2||idx===5||(idx===4&&units[unit].lining))))?'piece':'turn';
   const file=units[unit].name+'/'+source+idx+'.webp',c=el(name),ctx=c.getContext('2d');
   if(!images.has(file)){
     const img=new Image();images.set(file,img);
@@ -150,8 +150,12 @@ function paint(){
   draw('original',0);draw('model',mode);el('title').textContent=modes[mode]+' · D'+num(direction);
   el('key').textContent='D'+num(direction)+' / 32';el('dial').value=direction;active('filter',mode-1);
   el('issues').hidden=mode!==7;
-  el('shadow').hidden=!units[unit].separate||(mode!==2&&mode!==5);
-  if(!el('shadow').hidden)el('title').textContent+=shadow?' · с тенью':' · чистый настил';
+  const lining=units[unit].lining;
+  el('shadow').hidden=!units[unit].separate||(mode!==2&&mode!==5&&!(lining&&mode===4));
+  el('shadow').textContent=lining?'Текстура из сборки':'Тени от ног';
+  if(!el('shadow').hidden)el('title').textContent+=lining
+    ?(shadow?' · текстура из сборки':' · пустая колесница')
+    :(shadow?' · с тенью':' · чистый настил');
   if(mode===7){
     const row=units[unit].errors[direction];
     el('detail').textContent='D'+num(direction)+' · Среднее совпадение '+fmt(row.score)+'. В среднем на кадр не хватает '+row.missing+' пикс. За контуром остаётся '+row.extra+' пикс. Из них '+row.top+' пикс. даёт '+row.part+'.'

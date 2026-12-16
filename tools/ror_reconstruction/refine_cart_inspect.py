@@ -83,7 +83,14 @@ def page(folder,movie):
         from refine_detach_gallery import entries
         files.extend(entries(folder,movie))
         for row in rows:row["separate"]=True
-    text=HTML.replace("%%OVERVIEW%%",links).replace("%%UNITS%%",json.dumps(rows,ensure_ascii=False))
+        if folder/"lining.png" in files:
+            links+='<a href="lining.png">Внутренняя окраска до и после</a>'
+            for row in rows:row["lining"]=True
+    text=HTML
+    if folder/"lining.png" in files:
+        text=text.replace("В полной сборке тени на полу сохранены.",
+            "На внутренней стенке продолжены полосы с боковин. Кнопка «Текстура из сборки» возвращает исходную стенку и тени под ступнями.")
+    text=text.replace("%%OVERVIEW%%",links).replace("%%UNITS%%",json.dumps(rows,ensure_ascii=False))
     text=text.replace("%%MODES%%",json.dumps(MODES,ensure_ascii=False))
     path=folder/"parts.html"
     path.write_text(text,encoding="utf-8")

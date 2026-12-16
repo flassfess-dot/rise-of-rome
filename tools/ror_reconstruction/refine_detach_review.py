@@ -147,7 +147,10 @@ def film(edition):
         pen.text((x,95),name,font=font(24,True),fill=WHITE if i<2 else GREEN,anchor="mm")
     for x in (436,860,1284,1570):pen.line((x,79,x,1045),fill="#2c4458")
     for y in (424,735):pen.line((20,y,1900,y),fill="#36526b")
-    pen.text((24,1061),"В первых трёх столбцах общий масштаб. Справа возница и кузов показаны крупнее. Восстановленный рисунок досок под ступнями виден на пустой колеснице.",
+    lined=all("lining" in load(base/name/"split.json") for name in UNITS)
+    note=("На пустой колеснице восстановлены настил и внутренняя окраска кузова." if lined else
+          "Восстановленный рисунок досок под ступнями виден на пустой колеснице.")
+    pen.text((24,1061),"В первых трёх столбцах общий масштаб. Справа возница и кузов показаны крупнее. "+note,
              fill=MUTED,font=font(17),anchor="lm")
     cmd=["ffmpeg","-v","error","-n","-f","rawvideo","-pix_fmt","rgb24","-s","1920x1080",
          "-r","15","-i","-","-an","-filter_threads","1","-vf","fps=30","-c:v","h264_nvenc",

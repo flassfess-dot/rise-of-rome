@@ -117,6 +117,8 @@ def package(edition):
         if folder/"separate.mp4" not in paths:raise ValueError("Check detached files")
         layout=layout.replace("<footer>",'<p><a href="separate.mp4">Возница и пустая колесница в движении</a>'
                               '<a href="separate24.png">Вид сзади</a><a href="separate00.png">Вид сбоку</a></p>\n<footer>')
+    if folder/"lining.png" in paths:
+        layout=layout.replace("<footer>",'<p><a href="lining.png">Сравнить окраску изнутри и снаружи</a></p>\n<footer>')
     page=layout.replace("%%SCORES%%",json.dumps(dataset,ensure_ascii=False,separators=(",",":")))
     index=folder/"index.html"
     index.write_text(page,encoding="utf-8")
