@@ -1,4 +1,4 @@
-"""Show the moving wheels under the same projection, at equal scale, with and without the team."""
+"""Show the moving carriage under the same projection, at equal scale, with and without the team."""
 import argparse
 import subprocess
 
@@ -30,7 +30,7 @@ def crops(seq,centres,view,a,b):
     return tuple(np.r_[lo,hi]),(x,y,x+112,y+138)
 
 
-def movie(model,dest):
+def movie(model,dest,wood=False):
     rec=checked(model,"actors.json")
     before,stage=inputs(model)
     sk=Skin.load(output_folder(rec["rig"],model.name)/"skin.npz")
@@ -39,15 +39,21 @@ def movie(model,dest):
     file=dest/"models.mp4"
     book=[]
     with subprocess.Popen(encoder(file),stdin=subprocess.PIPE,env=encoder_environment()) as stream:
-        for d in ANGLES:
+        for d in ((8,7,9,0,16,24,25,20,28,2) if wood else ANGLES):
             a,b=before.projected(d),stage.projected(d)
             wide,close=crops(stage.seq,centres,d,a,b)
-            key=f"wheel_{d:02}.png"
-            book.append(dict(view=d,start=len(book)*3,kind="wheel",poster=key,phase=9))
+            kind="wood" if wood else "wheel"
+            if wood:
+                # The coupling is best seen in profile. D24 looks through the front rail.
+                target=[0.,-33.,84.] if d in (0,16,2) else [0.,43.,106.]
+                x,y=np.rint(stage.seq.orbit.anchor+(stage.seq.orbit.basis(d,30)@target)[:2]-[72,89]).astype(int)
+                close=(x,y,x+144,y+178)
+            key=f"{kind}_{d:02}.png"
+            book.append(dict(view=d,start=len(book)*3,kind=kind,poster=key,phase=9))
             for t in range(45):
                 shots=[stage.seq.frame(d,t),before.draw(a[t]),stage.draw(b[t]),stage.draw(b[t],2)]
                 images=[Image.fromarray(np.asarray(pic)) for pic in shots]
-                page=poster(images,d,t,"wheel",wide,close,TITLES[model.name]+"   /   Обод и спицы")
+                page=poster(images,d,t,"wheel",wide,close,TITLES[model.name]+("   /   Рама и кузов" if wood else "   /   Обод и спицы"))
                 if t==8:page.save(dest/key)
                 stream.stdin.write(page.tobytes())
         stream.stdin.close()
@@ -64,6 +70,7 @@ if __name__=="__main__":
     parser.add_argument("model")
     parser.add_argument("dest")
     parser.add_argument("names",nargs="+")
+    parser.add_argument("--wood",action="store_true")
     args=parser.parse_args()
     throttle(2)
-    for name in args.names:movie(output_folder(args.model,name),output_folder(args.dest,name))
+    for name in args.names:movie(output_folder(args.model,name),output_folder(args.dest,name),wood=args.wood)

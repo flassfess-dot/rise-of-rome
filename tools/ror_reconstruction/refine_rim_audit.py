@@ -1,4 +1,4 @@
-"""Audit full-frame silhouettes, visible spoke gaps and rear motion using imports."""
+"""Audit full-frame silhouettes, cart detail and rear motion using imports."""
 import argparse
 import numpy as np
 from scipy import ndimage as ndi
@@ -40,12 +40,18 @@ def wheel_ids(rig):
     return [np.flatnonzero(labels==key) for key in ("Wheel.R","Wheel.L")]
 
 
-def audit(model,dest,samples):
+def audit(model,dest,samples,wood=False):
     rec=checked(model,"actors.json")
     before,stage=inputs(model)
     rig=output_folder(rec["rig"],model.name)
-    ids=np.concatenate(wheel_ids(rig))
-    if len(ids)<5000:raise ValueError("Incomplete wheels")
+    if wood:
+        from refine_wood_fit import EDIT
+        labels=np.load(rig/"standing.npz")["roles"]
+        ids=np.flatnonzero(np.isin(labels,EDIT)&(labels!="Deck"))
+        if not len(ids):raise ValueError("Incomplete frame")
+    else:
+        ids=np.concatenate(wheel_ids(rig))
+        if len(ids)<5000:raise ValueError("Incomplete wheels")
     stats=np.zeros((32,45,2,3))
     nearby=np.zeros((32,45,2,4),int)
     seq=stage.seq
@@ -65,10 +71,10 @@ def audit(model,dest,samples):
             views=[before.draw(left),stage.draw(right)]
             truth=np.asarray(frame)[:,:,3]>127
             for i,view in enumerate(views):stats[d,t,i]=metrics(frame,view)
-            # Fixed reference region around the old wheel projection, including the
+            # Fixed reference region around the old part projection, including the
             # edges of the openings. The whole unit remains the comparison target.
-            wheel=render(stage.lib,left[idx],f,uv,image,seq.orbit.canvas_size)[:,:,3]>127
-            region=ndi.maximum_filter(wheel,size=7)
+            patch=render(stage.lib,left[idx],f,uv,image,seq.orbit.canvas_size)[:,:,3]>127
+            region=ndi.maximum_filter(patch,size=13 if wood else 7)
             for i,view in enumerate(views):
                 hit=view[:,:,3]>127
                 nearby[d,t,i]=[(region&truth&~hit).sum(),(region&~truth&hit).sum(),
@@ -81,8 +87,9 @@ def audit(model,dest,samples):
         local.append(dict(missing=float(missing),extra=float(extra),mean=float(missing+extra),overlap=float(hit/union)))
     print(model.name,summary,local,flush=True)
     dest.mkdir(exist_ok=False,parents=True)
-    np.savez(dest/"scores.npz",values=stats,rims=nearby)
-    save(dest/"audit.json",dict(source=sha(model/"actors.json"),summary=summary,rims=local,rear=rear,
+    key="wood" if wood else "rims"
+    np.savez(dest/"scores.npz",values=stats,**{key:nearby})
+    save(dest/"audit.json",dict(source=sha(model/"actors.json"),summary=summary,rear=rear,**{key:local},
          files={"scores.npz":sha(dest/"scores.npz")}))
 
 
@@ -90,7 +97,8 @@ if __name__=="__main__":
     parser=argparse.ArgumentParser()
     for arg in ("model","dest","samples"):parser.add_argument(arg)
     parser.add_argument("names",nargs="+")
+    parser.add_argument("--wood",action="store_true")
     args=parser.parse_args()
     throttle(2)
     for name in args.names:
-        audit(*(output_folder(path,name) for path in (args.model,args.dest,args.samples)))
+        audit(*(output_folder(path,name) for path in (args.model,args.dest,args.samples)),wood=args.wood)

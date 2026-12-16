@@ -90,6 +90,7 @@ def publish(src,model,report,movie,ref,dest):
         Image.fromarray(stage.plate).save(png,format="PNG",compress_level=2)
         pack[1]["contact"]=encode(png.getvalue())
     wheel="rims" in check
+    wood="wood" in check
     motion=stage.positions
     if "previous" in rec:
         prior=output_folder(rec["parent"],src.name)
@@ -98,7 +99,7 @@ def publish(src,model,report,movie,ref,dest):
         if (check.get("previous",rec.get("original"))!=signature or film["reference"]!=signature):
             raise ValueError("Check prior actors")
         old=Stage(prior,original)
-        parts=(["chariot","horse"] if "clearance" in rec else ["chariot"]) if wheel else ["horse"]
+        parts=(["chariot","horse"] if "clearance" in rec else ["chariot"]) if wheel or wood else ["horse"]
         for part in parts:
             ids,tri,uv,image=old.actors[part]
             unique,index=np.unique(ids,return_inverse=True)
@@ -124,12 +125,15 @@ def publish(src,model,report,movie,ref,dest):
             if wheel:
                 projected=centres@basis.T
                 v["detail"]=(v["offset"]+projected[projected[:,2].argmax(),:2]).tolist()
+            elif wood:
+                target=np.array([0.,-33.,84.] if v["view"] in (0,16,2) else [0.,43.,106.])
+                v["detail"]=(v["offset"]+(basis@target)[:2]).tolist()
             else:v["detail"]=v["hip"]
     positions=np.rint(motion*64)
     if abs(positions).max()>=32767:raise ValueError("Pose exceeds playback range")
-    data=dict(unit=src.name,wheel=wheel,actors=pack,motion=encode(positions.astype("<i2")),count=positions.shape[1],views=views["views"],
+    data=dict(unit=src.name,wheel=wheel,wood=wood,actors=pack,motion=encode(positions.astype("<i2")),count=positions.shape[1],views=views["views"],
               paths={key:link(model/(key+".glb")) for key in (*stage.names,"assembly")},
-              ms=stage.seq.unit.ms,video=link(movie/"models.mp4"),poster=link(movie/("wheel_00.png" if wheel else "rear_24.png")),
+              ms=stage.seq.unit.ms,video=link(movie/"models.mp4"),poster=link(movie/("wood_08.png" if wood else "wheel_00.png" if wheel else "rear_24.png")),
               chapters=film["chapters"],summary=check["summary"],rear=check["rear"],checks=rec["checks"])
     template=Path(__file__).with_name("actor_viewer.html").read_text(encoding="utf-8")
     page=template.replace("__DATA__",json.dumps(data,ensure_ascii=False,separators=(",",":")))
