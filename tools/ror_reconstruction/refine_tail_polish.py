@@ -52,6 +52,24 @@ def relative(mesh,skin,base,trial,log):
     raise ValueError("Degenerate triangles during contour edit")
 
 
+def guard_motion(mesh,skin,start,proposed,k,edit,log):
+    """Check a local contour correction against the fixed parts and the entire swept cycle."""
+    for iteration in range(7):
+        final,metric=relative(mesh,skin,start,proposed,log)
+        hits=sweep(k,mesh,skin,final,128)
+        active,times,proof=confirm(mesh,skin,final,hits,skin.names.index("Detail.Frame"))
+        log("contacts",len(hits),len(active))
+        if not len(active):break
+        mask=np.zeros(len(mesh.vertices),bool)
+        mask[mesh.faces[active[:,1:]].ravel()]=True
+        if not np.any(mask&edit):raise ValueError("Contacts on fixed assembly "+str(active[:5]))
+        scale=soften(gpu(mesh.faces,torch.long),gpu(mask,torch.bool),6).cpu().numpy()
+        proposed=start+(final-start)*scale[None,:,None]
+    else:raise ValueError("Contacts after contour edit")
+    if not np.array_equal(final[:,~edit],start[:,~edit]):raise ValueError("Altered protected motion")
+    return final,metric,times,proof
+
+
 def finish(src,brush,dest,seq,steps,previous=None):
     begin=time.monotonic()
     def log(*a):print(src.name,round(time.monotonic()-begin,1),*a,flush=True)
@@ -104,19 +122,7 @@ def finish(src,brush,dest,seq,steps,previous=None):
                                     target_scores=reference,margin=margin)
     proposed[:,~edit]=start[:,~edit]
     torch.cuda.empty_cache()
-    for iteration in range(7):
-        final,metric=relative(mesh,skin,start,proposed,log)
-        hits=sweep(k,mesh,skin,final,128)
-        active,times,proof=confirm(mesh,skin,final,hits,skin.names.index("Detail.Frame"))
-        log("contacts",len(hits),len(active))
-        if not len(active):break
-        mask=np.zeros(len(v),bool)
-        mask[mesh.faces[active[:,1:]].ravel()]=True
-        if not np.any(mask&edit):raise ValueError("Contacts on fixed assembly "+str(active[:5]))
-        scale=soften(gpu(mesh.faces,torch.long),gpu(mask,torch.bool),6).cpu().numpy()
-        proposed=start+(final-start)*scale[None,:,None]
-    else:raise ValueError("Contacts after contour edit")
-    if not np.array_equal(final[:,~edit],start[:,~edit]):raise ValueError("Altered protected motion")
+    final,metric,times,proof=guard_motion(mesh,skin,start,proposed,k,edit,log)
     motion=evaluate(field,v,w,gpu(final)).cpu().numpy()
     np.savez(dest/"correction.npz",**dict(pack,points=motion,shape=final))
     report=dict(brush=sha(brush/"fit.json"),history=history,best=best,samples=45*128,metric=metric,

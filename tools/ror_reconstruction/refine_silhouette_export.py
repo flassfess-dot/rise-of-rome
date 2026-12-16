@@ -25,18 +25,24 @@ from refine_source import ROOT,ASSETS,discover,output_folder
 from rig_gltf import read_glb,save_glb,read_mesh,accessor
 
 
-def linked(source,target,*,frame=None):
+def linked(source,target,*,frame=None,limb=False):
     # Repack only the base-colour image and corrective POSITION/NORMAL streams.
     # Byte-compare every other accessor, including joints, skin weights and time.
     ref,before=read_glb(source)
     result,after=read_glb(target)
     mutable={a for mesh in ref["meshes"] for p in mesh["primitives"]
              for shape in p["targets"] for a in shape.values()}
+    if limb and frame is None:raise ValueError("Missing animated reference")
     if frame is not None:
         from refine_pitch_glb import channel_ids
         reference,payload=read_glb(frame)
-        channels,_=channel_ids(reference)
-        current,_=channel_ids(result)
+        if limb:
+            from refine_hoof_glb import channels as leg_channels
+            channels=leg_channels(reference)
+            current=leg_channels(result)
+        else:
+            channels,_=channel_ids(reference)
+            current,_=channel_ids(result)
         for key,j in current.items():
             if not np.array_equal(accessor(reference,payload,channels[key]),accessor(result,after,j)):
                 raise ValueError("Different carriage motion")
@@ -210,7 +216,7 @@ def dense_import(dest,seq,unit,*,components=False):
         save(dest/"geometry.json",data)
 
 
-def assembly(src,dest,parent,old,new,allow,unit,*,frame=None):
+def assembly(src,dest,parent,old,new,allow,unit,*,frame=None,limb=False):
     from refine_assembly import reindex
     from refine_detach import publish
     from refine_cart_publish import stage
@@ -228,7 +234,7 @@ def assembly(src,dest,parent,old,new,allow,unit,*,frame=None):
     binary,_=reindex(scene,raw,labels,[v["name"] for v in parts_list])
     out=dest/"assembly.glb"
     save_glb(scene,binary,out)
-    linked(parent/"assembly.glb",out,frame=frame)
+    linked(parent/"assembly.glb",out,frame=frame,limb=limb)
     validate_export(dest,"assembly")
     if not np.array_equal(pixels(scene,binary),new):raise ValueError("Check assembled base colour")
     save(dest/"parts.json",dict(parts=parts_list,source=sha(dest/"walk.glb"),output=sha(out)))
@@ -248,7 +254,7 @@ def assembly(src,dest,parent,old,new,allow,unit,*,frame=None):
     proof={}
     for stem,atlas in (("driver",new),("cart",clean)):
         proof[stem]=publish(dest,stem,scene,binary,atlas)
-        linked(parent/(stem+".glb"),dest/(stem+".glb"),frame=frame)
+        linked(parent/(stem+".glb"),dest/(stem+".glb"),frame=frame,limb=limb)
     save(dest/"split.json",dict(objects=proof,source=sha(out)))
     run_blender("refine_detach_blender.py",dest,dest,unit.ms)
 

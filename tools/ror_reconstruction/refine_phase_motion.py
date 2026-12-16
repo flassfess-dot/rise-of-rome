@@ -57,8 +57,11 @@ def summary(data):
                 worse=(data[:,:,[3,5]]>data[:,:,[2,4]]).sum((0,1)).tolist())
 
 
-def replay(lib,seq,old,new,before=None,after=None):
-    if not all(np.array_equal(old[i],new[i]) for i in [1,2]):
+def replay(lib,seq,old,new,before=None,after=None,*,retopology=False):
+    """Only allow independent index buffers for a verified surface replacement."""
+    if retopology and (before is None or after is None):
+        raise ValueError("Check both score tables after a topology edit")
+    if not retopology and not all(np.array_equal(old[i],new[i]) for i in [1,2]):
         raise ValueError("Incompatible indices or UV")
     from refine_export import metrics
     data=np.empty((32,seq.period,6),np.int64)

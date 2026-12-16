@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="ru"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Колесницы · Сравнение с оригиналом</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--p:#152333;--fg:#edf3fa;--muted:#a9bbcc;--line:#35475a;--mint:#5ee3c9;--amber:#f6cb8c}
+body{margin:0;background:#0b141f;color:var(--fg);font:16px/1.45 system-ui,sans-serif}
+main{width:min(96%,1620px);margin:22px auto 50px}
+section{margin-top:24px;padding-top:22px;border-top:1px solid var(--line)}
+header,nav,.row,.spread,footer{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+header,.spread{justify-content:space-between}
+h1,h2,p{margin:0}h1{font-size:clamp(25px,2.4vw,36px);letter-spacing:-.7px}h2{font-size:22px}
+p,small,label{color:var(--muted)}p{max-width:85ch}
+a{color:var(--mint);text-underline-offset:4px}a:hover{color:white}
+button{border:1px solid var(--line);border-radius:7px;background:var(--p);color:var(--fg);font:inherit;padding:8px 14px;cursor:pointer}
+button:hover{border-color:var(--mint)}button:focus-visible,a:focus-visible{outline:2px solid var(--amber);outline-offset:3px}
+button[aria-pressed=true]{color:#10202a;background:var(--mint);border-color:var(--mint);font-weight:650}
+button:disabled{opacity:.52;cursor:default}
+.primary{display:grid;grid-template-columns:minmax(0,1fr) 315px;gap:20px;margin-top:20px}
+.player{min-width:0}video{display:block;background:#101721;width:100%;aspect-ratio:16/9;cursor:pointer;border-radius:8px}
+.controls{margin:12px 0}.controls input{flex:1;min-width:90px;accent-color:var(--mint)}
+input[type=checkbox]{accent-color:var(--mint);width:16px;height:16px;vertical-align:-2px}
+output{font-variant-numeric:tabular-nums;min-width:148px;text-align:right}
+aside{background:var(--p);padding:16px;border-radius:10px;align-self:start}
+aside nav{gap:6px;margin:12px 0 16px}aside button{font-size:14px;padding:7px 10px}
+#angles{display:grid;grid-template-columns:repeat(6,1fr);gap:5px}
+#angles button{padding:7px 0;font-size:14px;font-variant-numeric:tabular-nums}
+#stats{border-top:1px solid var(--line);padding-top:10px}
+#stats div{margin:5px 0;display:flex;align-items:baseline;gap:6px;font-size:14px;color:var(--muted);justify-content:space-between}
+#stats b{font-size:15px;color:var(--fg);font-variant-numeric:tabular-nums;white-space:nowrap}
+#parts{gap:16px;margin-top:9px}#parts a{font-size:15px}
+#note{margin:13px 0;color:var(--amber)}
+#sheet{width:100%;display:block;margin:18px auto 0}#photos button{padding:6px 12px}
+footer{padding-top:16px;justify-content:space-between}
+@media(max-width:1020px){.primary{grid-template-columns:1fr}#angles{grid-template-columns:repeat(8,1fr)}aside{width:100%}}
+@media(max-width:610px){main{width:95%;margin:12px auto}button{padding:7px 8px}#angles{grid-template-columns:repeat(6,1fr)}output{width:100%}.controls{gap:6px}aside{padding:12px}nav{gap:5px}header nav button{font-size:14px}}
+</style></head>
+<body><main>
+<header><h1>Колесницы в движении</h1><nav id="units" aria-label="Юнит"></nav></header>
+<div class="primary">
+<div class="player">
+<video id="vid" preload="metadata" playsinline muted tabindex="0" aria-label="Сравнение с исходными спрайтами"></video>
+<div class="row controls">
+<button id="back" aria-label="Предыдущая фаза">−1</button>
+<input id="phase" type="range" min="1" max="45" value="30" aria-label="Фаза шага">
+<button id="forward" aria-label="Следующая фаза">+1</button><output id="time"></output>
+</div>
+<div class="spread">
+<div class="row"><button id="play">Воспроизвести</button>
+<label><input id="hold" type="checkbox" checked> Повторять ракурс</label></div>
+<div class="row"><button id="enlarge">Во весь экран</button><a id="film" href="#">Открыть MP4</a></div>
+</div>
+<p id="note"></p>
+</div>
+<aside>
+<h2 id="subject">Задняя нога лошади</h2>
+<nav id="modes" aria-label="Вид сравнения"></nav>
+<div class="spread"><small>Ракурс</small><button id="jump">К месту правки</button></div>
+<nav id="angles" aria-label="Доступные ракурсы"></nav>
+<div id="stats"></div>
+<small>Оценка по 32 ракурсам и 45 фазам. Ошибка перехода учитывает изменение цвета между кадрами.</small>
+<div style="margin-top:18px">Файлы GLB</div>
+<div id="parts" class="row"></div>
+</aside>
+</div>
+<section>
+<div class="spread"><h2>Исходные действия</h2><nav id="photos" aria-label="Ракурс исходных спрайтов"></nav></div>
+<p>Во время ходьбы часть хвоста закрыта. В ожидании и при падении видно, где заканчивается шерсть и проходят дуги рамы.</p>
+<a id="picture" href="#"><img id="sheet" alt="Ходьба, ожидание, атака и начало падения трёх колесниц в одинаковом масштабе"></a>
+</section>
+<footer><small>В видео один цикл занимает 3 секунды. В GLB сохранена игровая скорость. Ракурсы проверки использованы и при подгонке.</small><a href="#units">К видео ↑</a></footer>
+</main>
+<script id="data" type="application/json">__DATA__</script>
+<script>
+const $=id=>document.getElementById(id)
+const data=JSON.parse($('data').textContent)
+const vid=$('vid'),phase=$('phase')
+let unit=0,mode=0,chapter=0,pending=null
+const pad=x=>String(x).padStart(2,'0')
+const current=()=>data.units[unit]
+const track=()=>current().tracks[mode]
+const chapters=()=>track().chapters
+const active=()=>chapters()[chapter]
+function buttons(id,labels,selected,change){
+ const area=$(id)
+ area.replaceChildren()
+ labels.forEach((s,i)=>{
+  const b=document.createElement('button')
+  b.textContent=s
+  b.setAttribute('aria-pressed',String(i===selected))
+  b.onclick=()=>change(i)
+  area.appendChild(b)
+ })
+}
+function showStats(){
+ const u=current(),s=u.summary
+ const number=x=>x.toFixed(2).replace('.',',')
+ const lines=[['Средний IoU',number(s.before.mean*100)+' → '+number(s.after.mean*100)+' %'],
+ ['Худший IoU',number(s.before.lowest*100)+' → '+number(s.after.lowest*100)+' %'],
+ ['Ошибка RGB',number(s.before.mae)+' → '+number(s.after.mae)],
+ ['Ошибка перехода',u.changes.rgb.map(number).join(' → ')]]
+ $('stats').replaceChildren()
+ for(const [name,value] of lines){
+  const line=document.createElement('div'),b=document.createElement('b')
+  b.textContent=value
+  line.append(name,b)
+  $('stats').append(line)
+ }
+ $('parts').replaceChildren()
+ for(const [k,name] of [['assembly','Сборка'],['cart','Повозка'],['driver','Возница']]){
+  const a=document.createElement('a')
+  a.href=u.parts[k]
+  a.textContent=name
+  $('parts').append(a)
+ }
+}
+function mark(t){
+ phase.value=t
+ $('time').textContent='D'+pad(active().view)+'   ·   Фаза '+pad(t)+' из 45'
+}
+function updateButtons(){
+ const list=chapters()
+ buttons('angles',list.map(c=>(c.mode==='observe'?'✧':'D')+pad(c.view)),chapter,i=>select(i,list[i].phase))
+ $('note').textContent=active().mode==='observe'?'✧ Показаны три исходные анимации. Номер кадра в каждом действии отсчитывается отдельно.':
+   mode?'Зелёный показывает исправленные пиксели, розовый — новые расхождения, жёлтый — оставшиеся.':
+   unit?'На D16 в фазе 28 хвост был укорочен. Значок ✧ открывает дополнительные действия.':
+   'На D09 в фазе 30 копыто раньше исчезало. На D16 его видно под кузовом.'
+}
+function select(i,t){
+ vid.pause()
+ chapter=i
+ updateButtons()
+ mark(t)
+ const target=active().start+(t-.5)/15
+ if(vid.readyState<1){pending=target;return}
+ pending=null
+ vid.currentTime=target
+}
+function load(u,m,view,t){
+ vid.pause()
+ unit=u;mode=m
+ buttons('units',data.units.map(x=>x.name),unit,i=>load(i,0,i?16:9,i?28:30))
+ buttons('modes',['Крупный план','Карта отличий'],mode,i=>load(unit,i,active().view,Number(phase.value)))
+ let i=chapters().findIndex(c=>c.view===view&&c.mode==='compare')
+ if(i===-1){i=0;t=chapters()[0].phase}
+ $('subject').textContent=unit?'Хвост и упряжь':'Задняя нога лошади'
+ $('film').href=track().file
+ vid.poster=chapters()[i].poster
+ vid.src=track().file
+ vid.load()
+ showStats()
+ select(i,t)
+}
+vid.onloadedmetadata=()=>{if(pending!==null){vid.currentTime=pending;pending=null}}
+function sync(){
+ if(vid.readyState<1||pending!==null||vid.seeking)return
+ const sec=vid.currentTime
+ const i=Math.min(Math.floor(sec/3),chapters().length-1)
+ if(i!==chapter){
+  if($('hold').checked&&!vid.paused&&i===chapter+1&&sec-active().start<3.25){
+   vid.currentTime=active().start;return
+  }
+  chapter=i;updateButtons()
+ }
+ mark(Math.max(1,Math.min(45,1+Math.floor((sec-active().start)*15+.00001))))
+}
+function tick(){
+ if(vid.paused)return
+ sync()
+ requestAnimationFrame(tick)
+}
+vid.onplaying=()=>{$('play').textContent='Пауза';tick()}
+vid.onpause=()=>{$('play').textContent='Воспроизвести'}
+vid.onseeked=sync
+vid.onended=()=>{if($('hold').checked){vid.currentTime=active().start;vid.play()}}
+$('play').onclick=()=>vid.paused?vid.play():vid.pause()
+phase.oninput=()=>select(chapter,Number(phase.value))
+$('back').onclick=()=>select(chapter,(Number(phase.value)+43)%45+1)
+$('forward').onclick=()=>select(chapter,Number(phase.value)%45+1)
+$('jump').onclick=()=>load(unit,mode,unit?16:9,unit?28:30)
+$('enlarge').onclick=()=>vid.requestFullscreen()
+document.addEventListener('fullscreenchange',()=>{vid.controls=document.fullscreenElement===vid})
+vid.onclick=()=>{if(!vid.controls)$('play').click()}
+vid.onkeydown=e=>{
+ if(vid.controls)return
+ const action={' ':'play',Enter:'play',ArrowLeft:'back',ArrowRight:'forward'}[e.key]
+ if(action){e.preventDefault();$(action).click()}
+}
+function photo(n){
+ buttons('photos',data.photos.map(c=>'D'+pad(c.view)),n,photo)
+ $('picture').href=$('sheet').src=data.photos[n].file
+}
+load(0,0,9,30)
+photo(0)
+</script></body></html>

@@ -107,7 +107,15 @@ def run(row,unit,fit,output,interior=False):
     shutil.copyfile(src/"axle.json",dest/"axle.json")
     update_shapes(src/"walk.glb",dest/"transition.glb",mesh,scale,before,after)
     linked(src/"walk.glb",dest/"transition.glb")
-    if np.any(angle):
+    limb=bool(proof.get("joints"))
+    if limb:
+        from refine_fit import Skin
+        from refine_hoof_glb import retarget,LIMB
+        if (tuple(proof["joints"])!=LIMB or name!="chariot_archer"
+                or sha(src/"pitch.npz")!=sha(fit/"pitch.npz")):
+            raise ValueError("Only one verified leg may change on a pitched frame")
+        transform=retarget(dest/"transition.glb",dest/"surface.glb",Skin.load(fit/"skin.npz"),scale)
+    elif np.any(angle):
         transform=animate(dest/"transition.glb",dest/"surface.glb",angle,pivot,scale)
     else:
         shutil.copyfile(dest/"transition.glb",dest/"surface.glb")
@@ -124,7 +132,7 @@ def run(row,unit,fit,output,interior=False):
         raise ValueError("Unresolved contact at imported frame")
     save(dest/"additional.json",dict(samples=extra))
     log("replayed suspect positions",len(extra))
-    assembly(src,dest,src,old,new,mask,unit,frame=dest/"walk.glb")
+    assembly(src,dest,src,old,new,mask,unit,frame=dest/"walk.glb",limb=limb)
     if interior:
         clean=pixels(*read_glb(src/"cart.glb"))
         empty=pixels(*read_glb(dest/"cart.glb"))
@@ -151,6 +159,7 @@ def run(row,unit,fit,output,interior=False):
     info=dict(name=name,source=row[-1],rig=proof["rig"],parent=row[1],fit=sha(fit/"fit.json"),
               summary=stats,texture=texture,replay=replay,rotation=transform,seconds=time.monotonic()-start,
               files={p.name:sha(p) for p in dest.iterdir() if p.is_file()})
+    if limb:info.update(joints=proof["joints"],patch=proof["patch"])
     save(dest/"result.json",info)
     log("replayed",stats)
 
