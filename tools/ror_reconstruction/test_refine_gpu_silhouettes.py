@@ -28,6 +28,17 @@ class RasterTests(unittest.TestCase):
         self.k.call("contour",1,1,1,uv,edges,cam,z,sdf,grad,4,1,16,1.,0.)
         return grad.cpu().numpy()
 
+    def test_priority_weights_camera_phase_pairs(self):
+        points=gpu([[4,5,0],[12,5,0],[7,7,2],[9,10,-2]]).repeat(2,2,1,1)
+        edges=gpu([[0,1,2,3]],torch.int32)
+        cameras=gpu(np.stack([np.eye(3,4),np.eye(3,4)[[1,0,2]]]))
+        sdf=torch.ones((2,2,16,16),device=points.device)
+        z=torch.zeros_like(sdf,dtype=torch.int32)
+        grad=torch.zeros_like(points[:,0]).contiguous()
+        priority=gpu([[0.,2.],[3.,1.]])
+        self.k.call("contour_priority",1,2,2,points,edges,cameras,z,sdf,grad,4,1,16,1.,0.,priority)
+        np.testing.assert_allclose(grad[:,0].cpu().numpy(),[[-8,0,0],[-4,-12,0]],atol=1.e-5)
+
     def test_internal_diagonal_and_outer_fold(self):
         for reverse in [False,True]:
             np.testing.assert_array_equal(self.force(3,reverse),0.)

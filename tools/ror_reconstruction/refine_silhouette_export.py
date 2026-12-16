@@ -25,13 +25,22 @@ from refine_source import ROOT,ASSETS,discover,output_folder
 from rig_gltf import read_glb,save_glb,read_mesh,accessor
 
 
-def linked(source,target):
+def linked(source,target,*,frame=None):
     # Repack only the base-colour image and corrective POSITION/NORMAL streams.
     # Byte-compare every other accessor, including joints, skin weights and time.
     ref,before=read_glb(source)
     result,after=read_glb(target)
     mutable={a for mesh in ref["meshes"] for p in mesh["primitives"]
              for shape in p["targets"] for a in shape.values()}
+    if frame is not None:
+        from refine_pitch_glb import channel_ids
+        reference,payload=read_glb(frame)
+        channels,_=channel_ids(reference)
+        current,_=channel_ids(result)
+        for key,j in current.items():
+            if not np.array_equal(accessor(reference,payload,channels[key]),accessor(result,after,j)):
+                raise ValueError("Different carriage motion")
+            mutable.add(j)
     for key in ("meshes","nodes","skins","animations","samplers","materials","textures","images","scenes"):
         if ref.get(key)!=result.get(key):raise ValueError("Changed "+key)
     if len(result["accessors"])!=len(ref["accessors"]):raise ValueError("Accessor count")
@@ -178,11 +187,15 @@ def dense_import(dest,seq,unit):
         save(dest/"geometry.json",data)
 
 
-def assembly(src,dest,parent,old,new,allow,unit):
+def assembly(src,dest,parent,old,new,allow,unit,*,frame=None):
     from refine_assembly import reindex
     from refine_detach import publish
     from refine_cart_publish import stage
-    parts,origin,_=stage(read(parent/"colour.json")["previous"],src.name)
+    if frame is not None:
+        if parent!=src or frame!=dest/"walk.glb":raise ValueError("Unverified frame")
+        parts=origin=src
+    else:
+        parts,origin,_=stage(read(parent/"colour.json")["previous"],src.name)
     if origin!=src:raise ValueError("Changed assembly")
     record=read(parts/"parts.json")
     with np.load(parts/"groups.npz") as pack:
@@ -192,7 +205,7 @@ def assembly(src,dest,parent,old,new,allow,unit):
     binary,_=reindex(scene,raw,labels,[v["name"] for v in parts_list])
     out=dest/"assembly.glb"
     save_glb(scene,binary,out)
-    linked(parent/"assembly.glb",out)
+    linked(parent/"assembly.glb",out,frame=frame)
     validate_export(dest,"assembly")
     if not np.array_equal(pixels(scene,binary),new):raise ValueError("Check assembled base colour")
     save(dest/"parts.json",dict(parts=parts_list,source=sha(dest/"walk.glb"),output=sha(out)))
@@ -212,7 +225,7 @@ def assembly(src,dest,parent,old,new,allow,unit):
     proof={}
     for stem,atlas in (("driver",new),("cart",clean)):
         proof[stem]=publish(dest,stem,scene,binary,atlas)
-        linked(parent/(stem+".glb"),dest/(stem+".glb"))
+        linked(parent/(stem+".glb"),dest/(stem+".glb"),frame=frame)
     save(dest/"split.json",dict(objects=proof,source=sha(out)))
     run_blender("refine_detach_blender.py",dest,dest,unit.ms)
 

@@ -125,18 +125,36 @@ def frames(lib,seq,tracks,d,values):
     return images,np.stack([classify(*item) for item in images])
 
 
-def movie(lib,row,unit,folder,dest,preview=False):
+def directions(values,extended):
+    worst=int(np.unravel_index(values[:,:,1,0].argmin(),values.shape[:2])[0])
+    extra=()
+    if extended:
+        delta=values[:,:,1,0]-values[:,:,0,0]
+        loss=int(np.unravel_index(delta.argmin(),delta.shape)[0])
+        extra=((worst-1)%32,(worst+1)%32,loss,(loss-1)%32,(loss+1)%32,2,6,26)
+    return list(dict.fromkeys((worst,*extra,*VIEWS)))
+
+
+def movie(lib,row,unit,folder,dest,preview=False,extended=False,previous=None):
     name=row[0]
     record=read(folder/"result.json")
     if name!=record["name"] or any(sha(folder/f)!=h for f,h in record["files"].items()):
         raise ValueError("Stale export")
     seq,before,scores,original=load_export(row,unit)
     values=np.asarray(read(folder/"scores.json")["values"])
+    if previous is not None:
+        chain=read(previous/"result.json")
+        paired=np.asarray(read(previous/"scores.json")["values"])
+        if (previous.name!=name or record["source"]!=chain["files"]["assembly.glb"]
+                or chain["source"]!=row[-1] or not np.array_equal(values[:,:,0],paired[:,:,1])
+                or any(sha(previous/f)!=h for f,h in chain["files"].items())):
+            raise ValueError("Broken comparison chain")
+        values[:,:,0]=paired[:,:,0]
     if not np.array_equal(values[:,:,0],scores):raise ValueError("Different baseline")
     after=playback(folder/"walk.glb")
     avg=values[:,:,:,0].mean((0,1))
-    worst=int(np.unravel_index(values[:,:,1,0].argmin(),values.shape[:2])[0])
-    views=list(dict.fromkeys((worst,*VIEWS)))
+    views=directions(values,extended)
+    worst=views[0]
     dest.mkdir(parents=True,exist_ok=False)
     pending=dest/"walk.build.mp4"
     target=dest/"walk.mp4"
@@ -190,6 +208,7 @@ if __name__=="__main__":
     parser.add_argument("edition")
     parser.add_argument("names",nargs="+")
     parser.add_argument("--preview",action="store_true")
+    parser.add_argument("--neighbors",action="store_true",help="Include the worst regression and adjacent views")
     args=parser.parse_args()
     throttle(2)
     rows={r[0]:r for r in entries(args.baseline)[1]}
@@ -197,4 +216,4 @@ if __name__=="__main__":
     lib=native(ROOT)
     for name in args.names:
         movie(lib,rows[name],units[name],output_folder(args.models,name),
-              output_folder(args.edition,name),args.preview)
+              output_folder(args.edition,name),args.preview,args.neighbors)

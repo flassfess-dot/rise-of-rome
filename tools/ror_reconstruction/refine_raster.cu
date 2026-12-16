@@ -42,8 +42,8 @@ extern "C" __global__ void depth(const P* uv,const int* faces,unsigned* zbuf,int
 __device__ void add(P* dest,P a) {
     atomicAdd(&dest->x,a.x);atomicAdd(&dest->y,a.y);atomicAdd(&dest->z,a.z);
 }
-extern "C" __global__ void contour(const P* uv,const int* edges,const float* cams,
-    const unsigned* zbuf,const float* sdf,P* grad,int n,int ne,int s,float limit,float fine) {
+__device__ void contour_force(const P* uv,const int* edges,const float* cams,
+    const unsigned* zbuf,const float* sdf,P* grad,int n,int ne,int s,float limit,float fine,const float* importance) {
     int i=blockDim.x*blockIdx.x+threadIdx.x;
     if(i>=ne)return;
     int j=blockIdx.z*gridDim.y+blockIdx.y;
@@ -135,8 +135,19 @@ extern "C" __global__ void contour(const P* uv,const int* edges,const float* cam
     }
     const float* c=cams+12*blockIdx.y;
     P normal={nx*c[0]+ny*c[4],nx*c[1]+ny*c[5],nx*c[2]+ny*c[6]};
+    if(importance)normal=normal*importance[j];
     if(l!=0)add(grad+edges[0],normal*l);
     if(r!=0)add(grad+edges[1],normal*r);
+}
+
+extern "C" __global__ void contour(const P* uv,const int* edges,const float* cams,
+    const unsigned* zbuf,const float* sdf,P* grad,int n,int ne,int s,float limit,float fine) {
+    contour_force(uv,edges,cams,zbuf,sdf,grad,n,ne,s,limit,fine,nullptr);
+}
+
+extern "C" __global__ void contour_priority(const P* uv,const int* edges,const float* cams,
+    const unsigned* zbuf,const float* sdf,P* grad,int n,int ne,int s,float limit,float fine,const float* importance) {
+    contour_force(uv,edges,cams,zbuf,sdf,grad,n,ne,s,limit,fine,importance);
 }
 
 // Write the UV of the closest triangle at each actual sprite sample.

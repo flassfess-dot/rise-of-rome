@@ -32,6 +32,7 @@ details{margin-top:20px}summary{cursor:pointer}details p{max-width:1000px;margin
 <p id="info"></p>
 <nav id="directions"></nav>
 <nav><button id="prev">← Предыдущая</button><button id="next">Следующая →</button><a id="open">Открыть видео</a><a id="model">Модель GLB</a><a id="cart">Без возницы</a><a id="driver">Возница</a></nav>
+<nav id="revision" hidden><a id="latest" class="go">Сравнение с предыдущей версией</a><a href="evidence/confidence.png">Отслеживание по действиям</a><a href="evidence/confidence.csv">По фазам</a></nav>
 <nav id="motion" hidden><a href="evidence/driver.mp4" id="closeup">Возница крупным планом</a><a href="evidence/confidence.png">Отслеживание по действиям</a><a href="evidence/confidence.csv">По фазам</a><a href="evidence/compare.csv" id="colours">Цвет возницы</a></nav>
 <details open><summary>Как читать сравнение</summary>
 <p>Для каждой модели выбрана камера с наименьшим совпадением хотя бы в одной фазе. В общем ролике показан один полный цикл с этой камеры. Кнопка «По ракурсам» открывает расширенный ролик. Нумерация фаз начинается с единицы. В видео показано 15 фаз в секунду, в GLB сохранена скорость игры.</p>
@@ -80,7 +81,9 @@ function details(i){
  $("info").textContent="IoU   "+pct(a.mean)+" → "+pct(b.mean)+"   ·   Минимум "+pct(b.lowest)+"  ("+code(u.view)+", фаза "+u.phase+")   ·   RGB MAE   "+num(a.mae,3)+" → "+num(b.mae,3)
  $("open").href=u.name+"/walk.mp4"
  const split=u.name.includes("chariot")
- $("motion").hidden=!data.motion||!split
+ $("revision").hidden=!u.incremental
+ if(u.incremental)$("latest").href="evidence/"+u.name+".mp4"
+ $("motion").hidden=!data.motion||!split||!!u.incremental
  for(const part of ["closeup","colours"])$(part).hidden=u.name!=="chariot_archer"
  $("model").href=base+(split?"assembly.glb":"walk.glb")
  for(const part of ["cart","driver"]){$(part).hidden=!split;$(part).href=base+part+".glb"}

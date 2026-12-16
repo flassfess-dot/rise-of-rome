@@ -78,7 +78,7 @@ def at_times(skin,times,steps):
     return np.concatenate([pose,shift[...,None]],axis=-1)
 
 
-def penetration(xyz,pairs):
+def penetration(xyz,pairs,*,in_plane=False):
     """Signed separation of two triangles on all nondegenerate separating axes."""
     a,b=xyz[:,pairs[:,0]],xyz[:,pairs[:,1]]
     e=a-a.roll(-1,2)
@@ -86,6 +86,13 @@ def penetration(xyz,pairs):
     axes=torch.cat((torch.linalg.cross(e[:,:,0],e[:,:,1])[:,:,None],
                     torch.linalg.cross(f[:,:,0],f[:,:,1])[:,:,None],
                     torch.linalg.cross(e[:,:,:,None],f[:,:,None,:]).flatten(2,3)),dim=2)
+    if in_plane:
+        # Parallel coplanar faces share the same normal. Also test the six
+        # edge normals in the face planes. A positive interval still proves
+        # strict separation even if the normals are only nearly parallel.
+        side_a=torch.linalg.cross(e,axes[:,:,:1])
+        side_b=torch.linalg.cross(f,axes[:,:,1:2])
+        axes=torch.cat((axes,side_a,side_b),dim=2)
     length=axes.norm(dim=-1,keepdim=True)
     normal=axes/length.clamp_min(1.e-10)
     p=a@normal.transpose(-1,-2)
@@ -209,7 +216,7 @@ def split_rigid(mesh,skin,shape,hits,rigid):
     internal=np.isin(pair,rigid).all((1,2))
     if not internal.any():return hits,[]
     v=torch.as_tensor(np.asarray(mesh.vertices),dtype=torch.float64)
-    g=penetration(v[None],torch.as_tensor(pair[internal],dtype=torch.long))[0]
+    g=penetration(v[None],torch.as_tensor(pair[internal],dtype=torch.long),in_plane=True)[0]
     if not torch.all(torch.isfinite(g)&(g>1.e-8)):
         raise ValueError("No separation within rigid component")
     return hits[~internal],np.unique(hits[internal,0]).tolist()

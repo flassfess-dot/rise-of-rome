@@ -60,7 +60,8 @@ def constrain(faces,weights,contacts,budget,delta):
 
 
 @torch.no_grad()
-def optimize(seq,mesh,skin,original,weights,points,selected,steps,cap,log,focus=False,constant=False,margin=.0007,detector=detect):
+def optimize(seq,mesh,skin,original,weights,points,selected,steps,cap,log,focus=False,constant=False,margin=.0007,detector=detect,
+             target=None):
     model=Silhouettes(seq,30,mesh)
     field=affine(skin,1)
     a=field[...,:3].contiguous()
@@ -83,6 +84,11 @@ def optimize(seq,mesh,skin,original,weights,points,selected,steps,cap,log,focus=
         if constant:q=q.mean(0,keepdim=True).expand_as(q)
         radii=budget.amin(0,keepdim=True) if constant else budget
         return start+bound(bound(q,caps)-start,radii)
+    priority=None
+    if target is not None:
+        if focus or constant:raise ValueError("Choose only one type of emphasis")
+        _,baseline=model.forces(gpu(target),per_view=True)
+        priority=torch.ones_like(baseline)
     cur=start.clone()
     best=None
     history=[]
@@ -96,7 +102,11 @@ def optimize(seq,mesh,skin,original,weights,points,selected,steps,cap,log,focus=
                 constrain(model.faces,w,contacts,budget,cur-start)
                 cur=clip(cur)
                 p=pose(cur)
-        grad,score=model.forces(p,limit=1.,fine=2.37+1.63*(1.-(1.-frac)**1.9),per_view=True)
+        grad,score=model.forces(p,limit=1.,fine=2.37+1.63*(1.-(1.-frac)**1.9),per_view=True,priority=priority)
+        if target is not None:
+            # A soft floor per camera and phase. A single set of corrections
+            # serves all directions. Scores are always unweighted.
+            priority=.70*priority+.30*(1.+((baseline+margin-score)*16500.).clamp(0.,18.))
         if focus:
             # Keep the weakest direction from being drowned out by the other 31.
             if not i:
@@ -108,12 +118,15 @@ def optimize(seq,mesh,skin,original,weights,points,selected,steps,cap,log,focus=
             gain=(gap*25.+down*1200.).clamp_max(25.)
             grad+=side*(gain/32.)[:,None,None]
         if i%10==0 or i==steps:
-            if not i:old=score.clone()
+            if not i:old=score.clone() if target is None else baseline
             mean=float(score.mean())
             row=dict(step=i,mean=mean,low=float(score.min()),hits=len(contacts),
                      worse=int((score<old).sum()),change=float(length(cur-start).max()))
             history.append(row)
             merit=mean-.00001*len(contacts)
+            if target is not None:
+                row["loss"]=float((score-old).min())
+                merit-=.003*float((old-score).relu().sum())+.000001*row["worse"]
             if best is None or merit>best[0]:best=merit,cur.clone(),i
             if i%100==0 or i==steps:log(row)
         if i==steps:break

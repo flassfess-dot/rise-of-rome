@@ -42,7 +42,7 @@ class Kernels:
         self.module=ptr()
         self.check(self.driver.cuModuleLoadData(ct.byref(self.module),buf))
         self.functions={}
-        for name in ("project","depth","contour","atlas_coords","index_faces","crossings","distance_rows","distance_cols","ray_conflict","coverage_changes","fit_metric"):
+        for name in ("project","depth","contour","contour_priority","atlas_coords","index_faces","crossings","distance_rows","distance_cols","ray_conflict","coverage_changes","fit_metric"):
             func=ptr()
             self.check(self.driver.cuModuleGetFunction(ct.byref(func),self.module,name.encode()))
             self.functions[name]=func
@@ -118,27 +118,32 @@ class Silhouettes:
             distance_images(self.k,images,self.sdf[p])
 
     @torch.no_grad()
-    def forces(self,xyz,limit=5.,indices=None,fine=0.,per_view=False):
+    def forces(self,xyz,limit=5.,indices=None,fine=0.,per_view=False,priority=None):
         data=self.sdf if indices is None else self.sdf[:,indices].contiguous()
         cams=self.cams if indices is None else self.cams[indices].contiguous()
         t,d,s,_=data.shape
+        if priority is not None and (priority.shape!=(t,d) or priority.dtype!=torch.float32
+                or priority.device!=data.device or not priority.is_contiguous()):
+            raise ValueError("Check frame weights")
         if xyz.shape!=(t,self.n,3):raise ValueError("Invalid positions")
         # Bound the transient raster buffers when working on large sheets.
         batch=max(1,38_000_000//(d*s*s))
         if t<=batch:
-            grad,scores=self._slice(xyz,limit,cams,data,fine)
+            args=() if priority is None else (priority,)
+            grad,scores=self._slice(xyz,limit,cams,data,fine,*args)
             return grad,scores if per_view else scores.mean()
         result=torch.empty_like(xyz)
         scores=[]
         for start in range(0,t,batch):
             stop=min(start+batch,t)
-            grad,match=self._slice(xyz[start:stop],limit,cams,data[start:stop],fine)
+            args=() if priority is None else (priority[start:stop],)
+            grad,match=self._slice(xyz[start:stop],limit,cams,data[start:stop],fine,*args)
             result[start:stop]=grad
             scores.append(match)
         scores=torch.cat(scores)
         return result,scores if per_view else scores.mean()
 
-    def _slice(self,xyz,limit,cams,data,fine):
+    def _slice(self,xyz,limit,cams,data,fine,priority=None):
         t,d,s,_=data.shape
         n=self.n
         a=torch.empty((t,d,n,3),device='cuda')
@@ -146,7 +151,9 @@ class Silhouettes:
         grad=torch.zeros_like(xyz)
         self.k.call("project",n,d,t,xyz,cams,a,n)
         self.k.call("depth",len(self.faces),d,t,a,self.faces,z,n,len(self.faces),s)
-        self.k.call("contour",len(self.edges),d,t,a,self.edges,cams,z,data,grad,n,len(self.edges),s,float(limit),float(fine))
+        extra=() if priority is None else (priority,)
+        self.k.call("contour_priority" if extra else "contour",len(self.edges),d,t,a,self.edges,
+                    cams,z,data,grad,n,len(self.edges),s,float(limit),float(fine),*extra)
         inside=data<0
         drawn=z!=0
         score=((inside&drawn).sum((2,3))/(inside|drawn).sum((2,3)))

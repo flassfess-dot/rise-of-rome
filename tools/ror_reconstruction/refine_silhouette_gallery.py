@@ -71,6 +71,10 @@ def combine(batch,output):
             view=clip["view"],phase=clip["poster_phase"],movie=info["files"]["walk.mp4"],
             poster=info["files"][f'D{clip["view"]:02}.png'],version=record["version"],
             index=info["chapters"],summary=record["summary"]))
+        if "incremental" in record:
+            short=folder/"evidence"/(name+".mp4")
+            if not short.is_file():raise ValueError("Missing incremental comparison")
+            chapters[-1].update(incremental=record["incremental"],incremental_sha=sha(short))
         count+=int(duration*30)
     cmd=["ffmpeg","-v","error","-n","-f","rawvideo","-pix_fmt","rgb24","-s","1920x1080",
          "-r","30","-i","-","-an","-c:v","h264_nvenc","-forced-idr","1",
