@@ -100,7 +100,7 @@ if(wheels){
  $('solo').hidden=$('variants').hidden=$('hip').hidden=false;
  $('variants').setAttribute('aria-label','Версия модели');
  $('press').textContent='Кнопки «До» и «После» меняют модель в одной фазе. Пробел ставит на паузу, стрелки ← → меняют ракурс.';
- $('detail').textContent=horse?'Голова и грудь':person?'Крупно · фигура':wood?'Крупно · рама':'Крупно · колесо';
+ $('detail').textContent=D.plume?'Голова и плюмаж':horse?'Голова и грудь':person?'Крупно · фигура':wood?'Крупно · рама':'Крупно · колесо';
  $('solo').textContent=person?(driver?'Только возница':'Только лучник'):team?'Только кони':'Только конь';
  if(driver)document.querySelector('[data-bit="4"]').textContent='Возница';
  if(team)document.querySelector('[data-bit="1"]').textContent='Пара коней';
@@ -196,7 +196,7 @@ async function start(){
  let sheet=null,ready=-1;
  function paint(){
     if(!sheet||ready!==d)return;
-    const v=D.views[d],s=zoom?(wheels&&!hip?(horse?1.86:person?2.16:wood?2.45:3.05):gait||hip?1.98:2.45):1;
+    const v=D.views[d],s=zoom?(wheels&&!hip?(D.plume?3.7:horse?1.86:person?2.16:wood?2.45:3.05):gait||hip?1.98:2.45):1;
     const [x,y]=zoom?(hip?v.hip:v.detail):[224,192];
     const a=224-x*s,b=192-y*s;
     ctx.clearRect(0,0,896,768);

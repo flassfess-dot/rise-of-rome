@@ -61,7 +61,11 @@ def audit(model,dest,source,horse):
         sk=Skin.load(src/"skin.npz")
         labels,_,weights=groups(sk,len(part))
         before,after=[distances(target,p[:,-len(part):],weights) for p in (prior,final)]
-        if (after.mean(0)>=before.mean(0)).any():raise ValueError("Check leg motion after import")
+        if rec.get("plume"):
+            if not np.array_equal(prior[:,-len(part):],final[:,-len(part):]):
+                raise ValueError("Transferred hindquarters changed")
+            report.update(fixed_rear=len(part))
+        elif (after.mean(0)>=before.mean(0)).any():raise ValueError("Check leg motion after import")
         report.update(names=labels,before=before.mean(0).tolist(),after=after.mean(0).tolist(),
                       phases_before=before.tolist(),phases_after=after.tolist(),donor=info["reference"])
         print(labels,before.mean(0),after.mean(0),flush=True)

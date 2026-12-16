@@ -132,7 +132,8 @@ def publish(src,model,report,movie,ref,dest):
                 projected=centres@basis.T
                 v["detail"]=(v["offset"]+projected[projected[:,2].argmax(),:2]).tolist()
             elif horse:
-                v["detail"]=(v["offset"]+(basis@np.array([side,-159.,85.]))[:2]).tolist()
+                head=[0.,-204.,143.] if rec.get("plume") else [side,-159.,85.]
+                v["detail"]=(v["offset"]+(basis@np.array(head))[:2]).tolist()
             elif person:
                 target=np.array([0.,25.,158.] if src.name=="chariot_archer" else [0.,52.,162.])
                 v["detail"]=(v["offset"]+(basis@target)[:2]).tolist()
@@ -142,7 +143,7 @@ def publish(src,model,report,movie,ref,dest):
             else:v["detail"]=v["hip"]
     positions=np.rint(motion*64)
     if abs(positions).max()>=32767:raise ValueError("Pose exceeds playback range")
-    data=dict(unit=src.name,wheel=wheel,wood=wood,person=person,horse=horse,actors=pack,motion=encode(positions.astype("<i2")),count=positions.shape[1],views=views["views"],
+    data=dict(unit=src.name,wheel=wheel,wood=wood,person=person,horse=horse,plume=rec.get('plume',False),actors=pack,motion=encode(positions.astype("<i2")),count=positions.shape[1],views=views["views"],
               paths={key:link(model/(key+".glb")) for key in (*stage.names,"assembly")},
               ms=stage.seq.unit.ms,video=link(movie/"models.mp4"),poster=link(movie/(film["chapters"][0]["poster"] if person or horse else "wood_08.png" if wood else "wheel_00.png" if wheel else "rear_24.png")),
               chapters=film["chapters"],summary=check["summary"],rear=check["rear"],checks=rec["checks"])

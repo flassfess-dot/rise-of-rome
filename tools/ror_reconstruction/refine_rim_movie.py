@@ -79,6 +79,17 @@ def movie(model,dest,wood=False):
                 window=(rest[:,1]>-76.) if d in (0,16,20,28,24,31) else (rest[:,1]<-118.)
                 ids=np.flatnonzero(window&selected)
                 wide,close=portrait(a,b,ids,wide)
+                if rec.get("plume"):
+                    if d in (0,16,20,28,24,31):
+                        target=[0.,-33.,79.]
+                        w,h=130,160
+                    else:
+                        target=[0.,-203.,148.]
+                        w,h=78,96
+                    c=stage.seq.orbit.anchor+(stage.seq.orbit.basis(d,30)@target)[:2]
+                    x,y=np.rint(c-[w/2,h/2]).astype(int)
+                    close=(x,y,x+w,y+h)
+                    wide=tuple(np.r_[np.minimum(wide[:2],np.array(close[:2])-2),np.maximum(wide[2:],np.array(close[2:])+2)])
             elif person:
                 ids=np.unique(stage.actors[stage.names[2]][0])
                 wide,close=portrait(a,b,ids,wide)
@@ -94,6 +105,7 @@ def movie(model,dest,wood=False):
                 images=[Image.fromarray(np.asarray(pic)) for pic in shots]
                 title="Движение фигуры" if person else "Рама и кузов" if wood else "Обод и спицы"
                 if horse:title="Круп и задние ноги" if d in (0,16,20,28,24,31) else "Передняя часть упряжки"
+                if rec.get("plume") and d not in (0,16,20,28,24,31):title="Плюмаж в движении"
                 page=poster(images,d,t,"team" if horse else "person" if person else "wheel",
                             wide,close,TITLES[model.name]+"   /   "+title)
                 if t==8:page.save(dest/key)
