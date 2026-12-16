@@ -15,9 +15,9 @@ from rig_gltf import read_glb,save_glb,accessor,joint_frames
 ACTORS=("horse","chariot","archer")
 
 
-def owner(name):
+def owner(name,driver="archer"):
     if name in ("Horse","Horse.L","Horse.R","Harness"):return "horse"
-    return "archer" if name=="Driver" else "chariot"
+    return driver if name=="Driver" else "chariot"
 
 
 def closure(nodes,joints,used):
@@ -40,7 +40,7 @@ def isolate(scene,raw,key):
     select=[]
     attrs=[]
     for i,m in enumerate(t["meshes"]):
-        if owner(m["name"])!=key:continue
+        if owner(m["name"],"driver" if key=="driver" else "archer")!=key:continue
         select.append(i)
         p,=m["primitives"]
         a=p["attributes"]
@@ -145,19 +145,21 @@ def write(scene,raw,key,image,file):
 def combine(paths,destination,occupied=None):
     """No transforms, retiming or replacement surfaces. One animation drives three skins."""
     clip=dict(name="Walk",samplers=[],channels=[])
-    roots=dict(name="Chariot archer",nodes=[])
+    keys_in=ACTORS if "archer" in paths else ("horse","chariot","driver")
+    if set(paths)!=set(keys_in):raise ValueError("Check assembly roles")
+    roots=dict(name="Chariot archer" if "archer" in paths else "Chariot",nodes=[])
     out=dict(asset=dict(version="2.0",generator="RoR independent actors"),scene=0,
              scenes=[roots],animations=[clip])
     keys=("nodes","skins","meshes","materials","textures","samplers","images","accessors","bufferViews")
     out.update({k:[] for k in keys})
     binary=bytearray()
     clock=None
-    for key in ACTORS:
+    for key in keys_in:
         tree,raw=read_glb(paths[key])
         skin,=tree["skins"]
         root,=tree["scenes"]
         animation,=tree["animations"]
-        if skin["name"]!=key or any(owner(m["name"])!=key for m in tree["meshes"]):
+        if skin["name"]!=key or any(owner(m["name"],keys_in[2])!=key for m in tree["meshes"]):
             raise ValueError("Wrong actor "+key)
         for sampler in animation["samplers"]:
             ticks=accessor(tree,raw,sampler["input"])
@@ -196,8 +198,9 @@ def combine(paths,destination,occupied=None):
         for sampler in animation["samplers"]:
             for k in ("input","output"):sampler[k]+=base["accessors"]
         for k in ("samplers","channels"):clip[k].extend(animation[k])
-        for k in keys:out[k].extend(tree[k])
+        for k in keys:out[k].extend(tree.get(k,[]) if k=='samplers' else tree[k])
         binary.extend(raw)
         binary.extend(bytes((-len(binary))%4))
+    if not out["samplers"]:del out["samplers"]
     save_glb(out,binary,destination)
     return dict(skins=len(out["skins"]),meshes=len(out["meshes"]),frames=len(clock)-1)

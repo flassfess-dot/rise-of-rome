@@ -40,6 +40,14 @@ def references(folder,unit):
         d=view["view"]
         page=Image.new("RGBA",(W*5,H*9))
         x,y=view["lo"]
+        if unit.name!="chariot_archer":
+            # Recenter the camera once per direction. Never follow the animation.
+            boxes=np.array([seq.frame(d,t).getbbox() for t in range(45)])
+            lo=(boxes[:,:2].min(0)+boxes[:,2:].max(0)-[W,H])//2
+            view["detail"]=(np.asarray(view["detail"])+[x,y]-lo).tolist()
+            view["offset"]=(np.array(seq.orbit.anchor)-lo).tolist()
+            view["lo"]=lo.tolist()
+            x,y=view["lo"]
         miss=0
         for t in range(45):
             im=seq.frame(d,t)
@@ -81,27 +89,47 @@ def publish(src,model,report,movie,ref,dest):
         png=BytesIO()
         Image.fromarray(stage.plate).save(png,format="PNG",compress_level=2)
         pack[1]["contact"]=encode(png.getvalue())
+    wheel="rims" in check
     motion=stage.positions
     if "previous" in rec:
         prior=output_folder(rec["parent"],src.name)
         original=output_folder(rec["previous"],src.name)
-        if any(s!=sha(original/"actors.json") for s in (check["previous"],film["reference"])):
-            raise ValueError("Check prior horse")
+        signature=sha(original/"actors.json")
+        if (check.get("previous",rec.get("original"))!=signature or film["reference"]!=signature):
+            raise ValueError("Check prior actors")
         old=Stage(prior,original)
-        ids,tri,uv,image=old.actors["horse"]
-        unique,index=np.unique(ids,return_inverse=True)
-        png=BytesIO()
-        Image.fromarray(image).save(png,format="PNG",compress_level=2)
-        pack.append(dict(actor="previous",uv=encode(uv.astype("<f4")),ids=encode((index+motion.shape[1]).astype("<u4")),
-                         tri=encode(tri.astype("<u4")),atlas=encode(png.getvalue())))
-        motion=np.concatenate([motion,old.positions[:,unique]],axis=1)
+        parts=(["chariot","horse"] if "clearance" in rec else ["chariot"]) if wheel else ["horse"]
+        for part in parts:
+            ids,tri,uv,image=old.actors[part]
+            unique,index=np.unique(ids,return_inverse=True)
+            png=BytesIO()
+            Image.fromarray(image).save(png,format="PNG",compress_level=2)
+            pack.append(dict(actor="previous",layer=old.names.index(part),uv=encode(uv.astype("<f4")),
+                             ids=encode((index+motion.shape[1]).astype("<u4")),
+                             tri=encode(tri.astype("<u4")),atlas=encode(png.getvalue())))
+            if part=="chariot" and old.plate is not None:
+                png=BytesIO()
+                Image.fromarray(old.plate).save(png,format="PNG",compress_level=2)
+                pack[-1]["contact"]=encode(png.getvalue())
+            motion=np.concatenate([motion,old.positions[:,unique]],axis=1)
+        if wheel:
+            from refine_fit import Skin
+            from refine_rolling import controls as joints
+            sk=Skin.load(src/"skin.npz")
+            centres=sk.joints[joints(sk)]
         for v in views["views"]:
-            v["detail"]=(v["offset"]+(np.asarray(v["basis"])@np.array([0.,-33.,68.]))[:2]).tolist()
+            basis=np.asarray(v["basis"])
+            hip=np.array([0.,-33.,68.])
+            v["hip"]=(v["offset"]+(basis@hip)[:2]).tolist()
+            if wheel:
+                projected=centres@basis.T
+                v["detail"]=(v["offset"]+projected[projected[:,2].argmax(),:2]).tolist()
+            else:v["detail"]=v["hip"]
     positions=np.rint(motion*64)
     if abs(positions).max()>=32767:raise ValueError("Pose exceeds playback range")
-    data=dict(actors=pack,motion=encode(positions.astype("<i2")),count=positions.shape[1],views=views["views"],
-              paths={key:link(model/(key+".glb")) for key in ["horse","chariot","archer","assembly"]},
-              ms=stage.seq.unit.ms,video=link(movie/"models.mp4"),poster=link(movie/"rear_24.png"),
+    data=dict(unit=src.name,wheel=wheel,actors=pack,motion=encode(positions.astype("<i2")),count=positions.shape[1],views=views["views"],
+              paths={key:link(model/(key+".glb")) for key in (*stage.names,"assembly")},
+              ms=stage.seq.unit.ms,video=link(movie/"models.mp4"),poster=link(movie/("wheel_00.png" if wheel else "rear_24.png")),
               chapters=film["chapters"],summary=check["summary"],rear=check["rear"],checks=rec["checks"])
     template=Path(__file__).with_name("actor_viewer.html").read_text(encoding="utf-8")
     page=template.replace("__DATA__",json.dumps(data,ensure_ascii=False,separators=(",",":")))
@@ -114,9 +142,10 @@ def publish(src,model,report,movie,ref,dest):
 if __name__=="__main__":
     parser=argparse.ArgumentParser()
     parser.add_argument("--references")
+    parser.add_argument("--unit",default="chariot_archer")
     parser.add_argument("folders",nargs="*")
     args=parser.parse_args()
     throttle(2)
-    unit=discover(ASSETS)["chariot_archer"]
+    unit=discover(ASSETS)[args.unit]
     if args.references:references(output_folder(args.references,unit.name),unit)
     else:publish(*(output_folder(path,unit.name) for path in args.folders))

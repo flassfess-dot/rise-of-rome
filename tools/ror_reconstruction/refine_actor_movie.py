@@ -27,10 +27,12 @@ GAIT=[(24,"horse"),(20,"horse"),(16,"horse"),(0,"horse"),(28,"horse"),(24,"rear"
       (28,"stride"),(8,"stride"),(0,"parts")]
 
 
-def poster(shots,d,t,kind,wide,close):
+def poster(shots,d,t,kind,wide,close,heading=None):
     page=Image.new("RGB",(1920,1080),BG)
     pen=ImageDraw.Draw(page)
     title,labels={
+        "donor":("Круп и задние ноги   /   Перенос с коня всадника",["Тяжёлая кавалерия в игре","Конь до переноса","Конь после переноса","В сборе"]),
+        "wheel":(heading,["Оригинал в игре","До правки","После правки","Колесница отдельно"]),
         "horse":("Круп и задние ноги",["Конь до правки","Конь после правки","Оригинал в игре","В сборе"]),
         "stride":("Конь в упряжке",["Оригинал","До правки","После правки","Конь отдельно"]),
         "parts":("Три отдельные модели",["Конь с упряжью","Колесница с оглоблями","Лучник","В сборе"]),
@@ -41,7 +43,7 @@ def poster(shots,d,t,kind,wide,close):
     pen.line((32,76,1888,76),"#32465b",width=3)
     pen.line((32,76,32+1856*(t+1)/45,76),NEW,width=3)
     for i,(x,im,text) in enumerate(zip(COLS,shots,labels,strict=True)):
-        pen.text((x,96),text,NEW if i==({"horse":1,"compare":2,"stride":2}.get(kind,3)) else INK,font=font(26,True))
+        pen.text((x,96),text,NEW if i==({"horse":1,"compare":2,"stride":2,"wheel":2,"donor":2}.get(kind,3)) else INK,font=font(26,True))
         pen.rectangle((x,142,x+447,437),fill="#213041")
         full=im.crop(wide)
         s=min(446/full.width,294/full.height)
@@ -61,8 +63,25 @@ def poster(shots,d,t,kind,wide,close):
             page.paste(detail,(x,447),detail)
     hint="Внизу каждая модель увеличена отдельно" if kind=="parts" else "Внизу один участок во всех колонках"
     pen.text((32,1020),hint,GOLD,font=font(23,True))
-    pen.text((1887,1021),"Одна фаза шага во всех колонках   •   15 фаз в секунду",DIM,font=font(23),anchor="ra")
+    label="Всадник  •  30 фаз за цикл      Колесница  •  45 фаз" if kind=="donor" else "Одна фаза шага во всех колонках   •   15 фаз в секунду"
+    pen.text((1887,1021),label,DIM,font=font(23),anchor="ra")
     return page
+
+
+def encoder(file):
+    return ["ffmpeg","-v","error","-n","-f","rawvideo","-pix_fmt","rgb24","-s","1920x1080",
+         "-r","15","-i","-","-an","-filter_threads","1","-vf","fps=30","-c:v","h264_nvenc",
+         "-g","90","-forced-idr","1","-force_key_frames","expr:gte(t,n_forced*3)","-preset","p4","-tune","hq",
+         "-rc","vbr","-cq","13","-b:v","0","-pix_fmt","yuv420p","-movflags","+faststart",str(file)]
+
+
+def probe(file,count):
+    meta=json.loads(subprocess.check_output(["ffprobe","-v","error","-count_frames","-select_streams","v:0",
+        "-show_entries","stream=width,height,duration,nb_read_frames,avg_frame_rate","-of","json",str(file)]))["streams"][0]
+    if (int(meta["nb_read_frames"])!=count*90 or meta["width"]!=1920 or meta["height"]!=1080
+            or meta["avg_frame_rate"]!="30/1" or float(meta["duration"])!=count*3):
+        raise ValueError("Incomplete footage")
+    return meta
 
 
 def movie(src,model,dest):
@@ -81,10 +100,7 @@ def movie(src,model,dest):
     dest.mkdir(exist_ok=False,parents=True)
     file=dest/"models.mp4"
 
-    cmd=["ffmpeg","-v","error","-n","-f","rawvideo","-pix_fmt","rgb24","-s","1920x1080",
-         "-r","15","-i","-","-an","-filter_threads","1","-vf","fps=30","-c:v","h264_nvenc",
-         "-g","90","-forced-idr","1","-force_key_frames","expr:gte(t,n_forced*3)","-preset","p4","-tune","hq",
-         "-rc","vbr","-cq","13","-b:v","0","-pix_fmt","yuv420p","-movflags","+faststart",str(file)]
+    cmd=encoder(file)
     book=[]
     files={}
     with subprocess.Popen(cmd,stdin=subprocess.PIPE,env=encoder_environment()) as stream:
@@ -128,11 +144,7 @@ def movie(src,model,dest):
             print(d,kind,flush=True)
         stream.stdin.close()
         if stream.wait():raise ValueError("Movie failed")
-    meta=json.loads(subprocess.check_output(["ffprobe","-v","error","-count_frames","-select_streams","v:0",
-        "-show_entries","stream=width,height,duration,nb_read_frames,avg_frame_rate","-of","json",str(file)]))["streams"][0]
-    if (int(meta["nb_read_frames"])!=len(book)*90 or meta["width"]!=1920 or meta["height"]!=1080
-            or meta["avg_frame_rate"]!="30/1" or float(meta["duration"])!=len(book)*3):
-        raise ValueError("Incomplete footage")
+    meta=probe(file,len(book))
     files[file.name]=sha(file)
     save(dest/"video.json",dict(files=files,chapters=book,stream=meta,reference=sha(previous/"actors.json") if gait else sha(prior/"walk.glb"),
                                 model=sha(model/"actors.json")))

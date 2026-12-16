@@ -5,7 +5,8 @@ import numpy as np
 from night_worker import save,sha,throttle
 from refine_action_bundle import checked
 from refine_actor_cloth import recover
-from refine_actor_glb import ACTORS,write,combine
+from refine_actor_glb import write,combine
+from refine_actor_roles import actors
 from refine_cart_publish import pixels
 from refine_silhouette_export import validate_export,run_blender,colour_mask
 from refine_silhouette_fit import read
@@ -35,7 +36,8 @@ def build(src,dest,unit,contact=False):
     _,_,f,uv,tex=read_mesh(src/"walk.glb")
     if not np.array_equal(tex,pixels(t,b)):raise ValueError("Check atlas")
     if len(set(m["name"] for m in t["meshes"]))!=len(t["meshes"]):raise ValueError("Duplicate part")
-    if not {"Driver","Horse","Shafts"}<={m["name"] for m in t["meshes"]}:raise ValueError("Incomplete chariot")
+    required={"Driver","Horse","Shafts"} if src.name!="scythed_chariot" else {"Horse.L","Horse.R","Driver","Drawbar"}
+    if not required<={m["name"] for m in t["meshes"]}:raise ValueError("Incomplete chariot")
     empty=pixels(*read_glb(src/"cart.glb"))
     # Each autonomous file is always clean. Only the occupied assembly
     # can receive a separate contact pass on the floor and lining.
@@ -43,15 +45,16 @@ def build(src,dest,unit,contact=False):
     animal=tex
     if src.name=="chariot_archer":
         animal,cloth=recover(xyz,np.ascontiguousarray(f[tag[f[:,0]]=="Horse"],np.int32),uv,tex)
-    images=dict(chariot=empty,archer=tex,horse=animal)
+    images={"chariot":empty,actors(src.name)[2]:tex,"horse":animal}
     dest.mkdir(exist_ok=False,parents=True)
-    paths={key:dest/(key+".glb") for key in ACTORS}
+    paths={key:dest/(key+".glb") for key in actors(src.name)}
     objects={}
     for key,path in paths.items():
         objects[key]=write(t,b,key,images[key],path)
         validate_export(dest,key)
         objects[key]["file"]=sha(path)
     plate=seating(tag,f,uv,empty,tex) if contact else None
+    if contact and src.name!="chariot_archer":plate=tex
     scene=combine(paths,dest/"assembly.glb",plate)
     if scene["skins"]!=3 or scene["frames"]!=45 or scene["meshes"]!=len(t["meshes"]):
         raise ValueError("Wrong number of actors")
@@ -70,7 +73,8 @@ if __name__=="__main__":
     parser.add_argument("src")
     parser.add_argument("dest")
     parser.add_argument("--contact",action="store_true")
+    parser.add_argument("--unit",default="chariot_archer")
     args=parser.parse_args()
     throttle(2)
-    unit=discover(ASSETS)["chariot_archer"]
+    unit=discover(ASSETS)[args.unit]
     build(output_folder(args.src,unit.name),output_folder(args.dest,unit.name),unit,args.contact)

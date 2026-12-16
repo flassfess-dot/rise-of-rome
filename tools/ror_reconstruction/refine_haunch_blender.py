@@ -15,7 +15,8 @@ def imported(rig,model,out,ms):
         rest=p["base"]*scale
     roles=np.load(rig/"standing.npz")["roles"]
     record=json.loads((model/"split.json").read_bytes())["objects"]
-    owners=np.where(roles=="Driver","archer",np.where(roles=="Horse","horse","chariot"))
+    from refine_actor_roles import ownership
+    owners=ownership(roles,rig.name)
     scene,objects,idx=read_scene([model/"assembly.glb"],rest,record,owners)
     graph=bpy.context.evaluated_depsgraph_get()
     rows=np.lib.format.open_memmap(out/"samples.npy",mode="w+",shape=(721,len(rest),3),dtype=np.float32)
@@ -76,4 +77,5 @@ if __name__=="__main__":
         imported(Path(src),Path(model),Path(out),float(ms))
     else:
         from refine_source import output_folder
-        audit(*(output_folder(path,"chariot_archer") for path in sys.argv[1:]))
+        unit=sys.argv[4] if len(sys.argv)==5 else "chariot_archer"
+        audit(*(output_folder(path,unit) for path in sys.argv[1:4]))

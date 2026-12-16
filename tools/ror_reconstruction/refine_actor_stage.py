@@ -6,7 +6,7 @@ from scipy.spatial import cKDTree
 from night_hull import native,render
 from night_worker import save,sha,throttle
 from refine_action_bundle import checked
-from refine_actor_glb import ACTORS
+from refine_actor_roles import actors,ownership
 from refine_detach_review import surface
 from refine_export import metrics
 from refine_silhouette_fit import read
@@ -30,14 +30,16 @@ class Stage:
         self.lib=native(ROOT)
         self.seq=PixelCentre(discover(ASSETS)[src.name])
         self.actors={}
-        masks=(tags=="Horse",~np.isin(tags,["Horse","Driver"]),tags=="Driver")
+        self.names=actors(src.name)
+        owners=ownership(tags,src.name)
+        masks=tuple(owners==name for name in self.names)
         if not np.all(np.sum(masks,0)==1):raise ValueError("Incomplete partition")
         first=0
         all_ids=[]
         all_uv=[]
         all_faces=[]
         parts=[]
-        for i,(name,mask) in enumerate(zip(ACTORS,masks,strict=True)):
+        for i,(name,mask) in enumerate(zip(self.names,masks,strict=True)):
             ids,tri,uv,image,_=surface(model/(name+".glb"),tree,mask)
             self.actors[name]=(ids,tri,uv,image)
             n=len(image)
@@ -75,7 +77,7 @@ class Stage:
     def draw(self,q,k=7,size=None):
         if size is None:size=self.seq.orbit.canvas_size
         if k in (1,2,4):
-            ids,f,uv,image=self.actors[ACTORS[k.bit_length()-1]]
+            ids,f,uv,image=self.actors[self.names[k.bit_length()-1]]
             return render(self.lib,q[ids],f,uv,image,size)
         return render(self.lib,q[self.ids],self.tri[k],self.uv,self.occupied if k&4 else self.atlas,size)
 

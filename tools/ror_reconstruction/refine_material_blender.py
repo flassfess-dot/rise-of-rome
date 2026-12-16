@@ -15,7 +15,8 @@ def prepare(path,extra,half,low=False):
     s=bpy.context.scene
     s.render.fps=1000
     bpy.ops.import_scene.gltf(filepath=str(path),bone_heuristic="BLENDER",disable_bone_shape=True)
-    mesh,=[x for x in s.objects if x.type=="MESH"]
+    objects=[x for x in s.objects if x.type=="MESH"]
+    mesh,=objects if len(objects)==1 else [x for x in objects if x.name=="Wheel.R rim"]
     material,=mesh.data.materials
     tags=[n for n in material.node_tree.nodes if n.type=="TEX_IMAGE"]
     if (len(tags)!=1+extra or any(not t.image.packed_file for t in tags) or

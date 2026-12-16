@@ -7,6 +7,7 @@ import numpy as np
 from mathutils.kdtree import KDTree
 
 sys.path.insert(0,str(Path(__file__).resolve().parent))
+from refine_actor_roles import ownership
 from render_cycle import coordinates,set_time
 
 
@@ -53,7 +54,7 @@ def verify(src,folder,ms):
         poses=data["points"]
         scale=float(data["scale"])
         roles=pack["roles"]
-        inside=np.where(roles=="Driver","archer",np.where(roles=="Horse","horse","chariot"))
+        inside=ownership(roles,src.name)
     record=json.loads((folder/"split.json").read_bytes())["objects"]
     if len(poses)!=45 or set(inside)!=set(record):raise ValueError("Check registered clip")
     cases=[[folder/"assembly.glb"],[folder/(key+".glb") for key in record]]

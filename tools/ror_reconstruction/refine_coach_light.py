@@ -15,28 +15,37 @@ from refine_suite import verified
 
 
 def review(src,dest):
-    record=json.loads((src/"corrective.json").read_bytes())["standing"]
-    path=src/"walk.glb"
-    if not verified(src) or "finish" not in record or record["output"]!=sha(path):
-        raise ValueError("Check the registered export")
+    stage=None
+    if (src/"actors.json").exists():
+        from refine_actor_stage import Stage
+        info=json.loads((src/"actors.json").read_bytes())
+        stage=Stage(output_folder(info["rig"],src.name),src)
+        path=src/"assembly.glb"
+    else:
+        record=json.loads((src/"corrective.json").read_bytes())["standing"]
+        path=src/"walk.glb"
+        if not verified(src) or "finish" not in record or record["output"]!=sha(path):
+            raise ValueError("Check the registered export")
     dest.mkdir(parents=True,exist_ok=True)
     target=dest/"wheels.png"
     if target.exists():raise FileExistsError(target)
     lib=native(ROOT)
     seq=PixelCentre(discover(ASSETS)[src.name])
     o=seq.orbit
-    xyz,faces,uv,tex,_=playback(path)
+    if stage is None:xyz,faces,uv,tex,_=playback(path)
     shots=[]
     rows=[]
-    for d,p in [(0,5),(16,5),(3,22)]:
+    for d,p in [(0,8),(16,8),(3,22)] if stage else [(0,5),(16,5),(3,22)]:
         a=o.basis(d,30)
         axes=a.T@np.diag([1,-1,1])
         crop=focus(src.name,o,d)
         u,v=np.mean(np.array(crop).reshape(2,2),axis=0)-np.array(o.anchor)-.5
         position=a.T@np.array([u,v,700])*o.meters_per_pixel
-        pts=xyz[p]/o.meters_per_pixel@a.T
-        pts[:,:2]+=o.anchor
-        raw=Image.fromarray(render(lib,pts,faces,uv,tex,o.canvas_size))
+        if stage:raw=Image.fromarray(stage.draw(stage.projected(d)[p]))
+        else:
+            pts=xyz[p]/o.meters_per_pixel@a.T
+            pts[:,:2]+=o.anchor
+            raw=Image.fromarray(render(lib,pts,faces,uv,tex,o.canvas_size))
         rows.append([seq.frame(d,p).crop(crop),raw.crop(crop)])
         shots.append(dict(axes=axes.tolist(),position=position.tolist(),d=d,p=p))
     save(dest/"lighting.json",dict(source=str(path),glb=sha(path),shots=shots,
@@ -47,7 +56,8 @@ def review(src,dest):
     if result.returncode or "MATERIAL_CHECK 6" not in result.stdout:raise RuntimeError(result.stdout[-1650:])
     canvas=Image.new("RGB",(1536,1302),"#0d1926")
     pen=ImageDraw.Draw(canvas)
-    pen.text((20,16),"Колесница с лучником    /    Материал колёс",font=font(27,True),fill="#f3f5fb")
+    title={"chariot_archer":"Колесница с лучником","chariot":"Колесница","scythed_chariot":"Парная упряжка"}[src.name]
+    pen.text((20,16),title+"    /    Материал колёс",font=font(27,True),fill="#f3f5fb")
     pen.text((20,56),"В правой паре меняется только направление основного света в Blender. Свойства металла подобраны по виду спрайта.",
              font=font(19),fill="#b1c9df")
     for j,title in enumerate(["Оригинал","Цвета модели","Свет слева","Свет справа"]):
@@ -76,6 +86,7 @@ if __name__=="__main__":
     parser=argparse.ArgumentParser()
     parser.add_argument("version")
     parser.add_argument("output")
+    parser.add_argument("--unit",default="chariot_archer")
     args=parser.parse_args()
     throttle(2)
-    review(*[output_folder(ver,"chariot_archer") for ver in (args.version,args.output)])
+    review(*[output_folder(ver,args.unit) for ver in (args.version,args.output)])

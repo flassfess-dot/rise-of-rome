@@ -133,12 +133,18 @@ def calibrated(original,tree,binary,uv,swatches,grain=False):
 
 def wheel_material(tree,binary,uv,estimate,rim_finish):
     part,=tree["meshes"][0]["primitives"]
+    shared_finish(tree,binary,[(part,uv)],estimate,rim_finish)
+
+
+def shared_finish(tree,binary,parts,estimate,rim_finish):
     mat,=tree["materials"]
     pbr=mat["pbrMetallicRoughness"]
-    if len(tree["images"])!=1 or "TEXCOORD_1" in part["attributes"]:raise ValueError("Unexpected atlas")
-    slot=append_array(tree,binary,uv,"VEC2")
-    tree["bufferViews"][-1]["target"]=34962
-    part["attributes"]["TEXCOORD_1"]=slot
+    if len(tree["images"])!=1:raise ValueError("Unexpected atlas")
+    for part,uv in parts:
+        if "TEXCOORD_1" in part["attributes"]:raise ValueError("Extra UV set")
+        slot=append_array(tree,binary,uv,"VEC2")
+        tree["bufferViews"][-1]["target"]=34962
+        part["attributes"]["TEXCOORD_1"]=slot
     buf=BytesIO()
     Image.fromarray(material_map(estimated=bool(estimate),rim_finish=rim_finish)).save(buf,format="PNG")
     blob=buf.getvalue()
