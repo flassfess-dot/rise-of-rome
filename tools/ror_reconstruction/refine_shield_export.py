@@ -15,13 +15,13 @@ from rig_gltf import read_glb,save_glb,accessor,joint_frames,TO_GLTF,TYPES
 NAMES=["UpperArm.Shield.L","Forearm.Shield.L","Hand.Grip.L","Shield.L"]
 
 
-def build():
-    if sha(SOURCE)!=DIGEST:
+def build(source=SOURCE,folder=OUT,digest=DIGEST,names=NAMES):
+    if sha(source)!=digest:
         raise ValueError("Wrong baseline")
-    tree,raw=read_glb(SOURCE)
-    part=np.load(OUT/"parts.npz")
-    pose=np.load(OUT/"posed.npz")
-    seams=np.load(OUT/"uv.npz")
+    tree,raw=read_glb(source)
+    part=np.load(folder/"parts.npz")
+    pose=np.load(folder/"posed.npz")
+    seams=np.load(folder/"uv.npz")
     v,f=pose["rest"],part["f"]
     ids,tri,uv=seams["ids"],seams["f"],seams["uv"]
     if not np.array_equal(ids[tri],f):
@@ -37,12 +37,27 @@ def build():
     attr=prim["attributes"]
     timeline=clip["samplers"][0]["input"]
     clock=accessor(tree,raw,timeline)
-    if len(clock)!=len(q)+1 or not np.allclose(np.diff(clock[:,0]),.025):
+    if len(clock)!=len(q)+1 or not np.allclose(np.diff(clock[:,0]),clock[1,0],atol=1.e-6):
         raise ValueError("Unsupported timing")
     wchan,=[c for c in clip["channels"] if c["target"]["path"]=="weights"]
     values=accessor(tree,raw,clip["samplers"][wchan["sampler"]]["output"]).reshape(len(q)+1,-1)
-    if not np.array_equal(values[:-1],np.eye(len(q))) or not np.array_equal(values[0],values[-1]):
-        raise ValueError("Only one-hot corrective clips supported")
+    if len(prim["targets"])>len(q) or not np.array_equal(values[0],values[-1]):
+        raise ValueError("Invalid input shape keys")
+    if len(prim["targets"])!=len(q) or not np.array_equal(values[:-1],np.eye(len(q))):
+        # Expand reduced, mixed correctives to one exact pre-skin residual per key.
+        # All original joint channels and times are retained.
+        while len(prim["targets"])<len(q):
+            target={}
+            for key,idx in prim["targets"][0].items():
+                meta=dict(tree["accessors"][idx])
+                meta["bufferView"]=len(tree["bufferViews"])
+                tree["bufferViews"].append({"buffer":0,"target":34962})
+                target[key]=len(tree["accessors"])
+                tree["accessors"].append(meta)
+            prim["targets"].append(target)
+        mesh["weights"]=[0.]*len(q)
+        mesh.setdefault("extras",{})["targetNames"]=[f"Correction.{i:02}" for i in range(len(q))]
+        values=np.eye(len(q))[np.arange(len(q)+1)%len(q)]
     R,T=joint_frames(tree,raw)
     R=np.concatenate((R,rots),axis=1)
     T=np.concatenate((T,trans),axis=1)
@@ -57,7 +72,7 @@ def build():
     weights[keep]=[1,0,0,0]
     joints[bone>=0,0]=nj+bone[bone>=0]
     # Replace the source buffers by ID to preserve animation and discard stale geometry.
-    changed={tree["images"][0]["bufferView"]:(OUT/"atlas.png").read_bytes()}
+    changed={tree["images"][0]["bufferView"]:(folder/"atlas.png").read_bytes()}
     def put(index,array):
         acc=tree["accessors"][index]
         data=np.ascontiguousarray(array,dtype=TYPES[acc["componentType"]]).reshape(len(array),-1)
@@ -66,6 +81,7 @@ def build():
         if "min" in acc:
             acc.update(min=data.min(0).tolist(),max=data.max(0).tolist())
         changed[acc["bufferView"]]=data.tobytes()
+    put(clip["samplers"][wchan["sampler"]]["output"],values.ravel())
     def channel(node,key,arr,kind):
         values=np.concatenate((arr,arr[:1]))
         if key=="rotation":
@@ -86,7 +102,7 @@ def build():
     orientation=R[:,0]
     origin=orientation@bind+T[:,0]
     extra=np.tile(np.eye(4),(4,1,1))
-    for k,name in enumerate(NAMES):
+    for k,name in enumerate(names):
         node=len(tree["nodes"])
         tree["nodes"][parent].setdefault("children",[]).append(node)
         tree["nodes"].append(dict(name=name,rotation=[0.,0.,0.,1.],translation=((pivots[k]-bind)@TO_GLTF.T).tolist(),
@@ -129,14 +145,14 @@ def build():
         view.update(byteOffset=len(binary),byteLength=len(buf))
         binary.extend(buf)
         binary.extend(b"\x00"*((-len(binary))%4))
-    target=OUT/"walk.glb"
+    target=folder/"walk.glb"
     save_glb(tree,binary,target)
-    np.savez(OUT/"correction.npz",points=q/.011,base=v/.011,scale=.011,weights=values[:-1])
+    np.savez(folder/"correction.npz",points=q/.011,base=v/.011,scale=.011,weights=values[:-1])
     render=playback(target)
     error=np.max(np.linalg.norm(render[0]-q[:,ids],axis=2))
     print("Maximum key replay error",error,"m",flush=True)
     if error>1.e-5:raise ValueError(error)
-    validate(target,VALIDATOR,OUT/"validation.json")
+    validate(target,VALIDATOR,folder/"validation.json")
 
 
 def verify(steps=16):
