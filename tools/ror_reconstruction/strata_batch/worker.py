@@ -56,7 +56,21 @@ def process(row, plan, out):
     log(f"{row['id']}  {profile}  32 x {ref.period}")
     target = out/'model.glb'
     expected = None
-    if profile == 'replay':
+    if row['action'] in ('attack','death','decay') and profile != 'terminal':
+        from strata_batch.events import event_motion
+        from strata_batch.planner import options
+        from strata_batch.adapt import bounded
+        if profile not in options(row, []):
+            raise ValueError('Invalid event solver')
+        if 'controls' in plan:
+            bounded(plan['controls'])
+        src, expected, frames = event_motion(rig, ref, profile, row, log, plan, out)
+        src.retarget(target, expected, frames, row)
+    elif profile == 'terminal':
+        from strata_batch.links import terminal, freeze
+        source, expected, frames = terminal(row, ref, plan['death'], rig, out)
+        freeze(source, frames[0], row, target)
+    elif profile == 'replay':
         if not row['original']:
             raise ValueError('Not the source walk')
         shutil.copyfile(path, target)

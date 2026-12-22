@@ -45,12 +45,16 @@ def release():
 
 
 def options(row, history):
-    if row['original']:
+    if row['action']=='decay':
+        names = ['settle','drape','surface']
+    elif row['action']=='death':
+        names = ['collapse','tumble','landing','fall_track']
+    elif row['action']=='attack':
+        names = ['strike','swing','lunge','recover']
+    elif row['original']:
         names = ['precision', 'detail', 'guard']
     else:
         names = ['neutral', 'rigid', 'track', 'reach', 'guard']
-        if row['action'] in ('death', 'decay'):
-            names.insert(0, 'fall')
         if row['frames'] == 1:
             names.insert(0, 'anchor')
         if any('mean' in h for h in history):
@@ -73,7 +77,7 @@ def propose(job):
         raise ValueError('No untried profile')
     summary = dict(assignment='Select a 3D skinned animation solver. Preserve texture and body parts. '
                    'Goal mean IoU >= 0.95 across all 32 views and phases with no mesh crossings. '
-                   'For nearly static objects try a safe anchor. Match the pose before fine adjustments. '
+                   'Fallen poses must use the final death key. Attacks must preserve hands, equipment and wind-up. '
                    'Each retry gets the actual exported GLB scores. Reason in one short Russian sentence.',
                    unit=row['name'], action=row['action'], family=row['group'], mode=row['mode'],
                    phases=row['frames'], captures=row['count'], timing_ms=row['ms'], source_walk=row['original'],

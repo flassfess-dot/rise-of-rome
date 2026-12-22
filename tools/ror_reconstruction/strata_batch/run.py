@@ -47,10 +47,59 @@ def paused():
     return CONTROL.exists() and read(CONTROL).get('pause', False)
 
 
+EVENTS = {'decay','death','attack'}
+
+
+def update_dependencies(rows, jobs):
+    """Refresh only affected lineages. Keep approved exports and all previous attempts."""
+    from strata_batch.links import companion, source_link
+    for row in rows:
+        action = row['action']
+        job = jobs[row['id']]
+        if action not in EVENTS or job['status'] in ('accepted','blocked','auxiliary'):
+            continue
+        if not job.get('events_v2'):
+            if job.get('pending'):
+                job.setdefault('superseded', []).append(job.pop('pending'))
+            job['events_v2'] = True
+            if job.get('unknown_timing') and job['attempts'] == 1:
+                job['status'] = 'retry'
+        related = 'death' if action == 'decay' else 'idle'
+        parent = companion(row, rows, related)
+        if not parent:
+            if action == 'decay':
+                job.update(status='blocked', note='Нет парной анимации гибели')
+            continue
+        source = jobs[parent['id']]
+        token = [parent['id'], source['attempts'], source.get('sha')]
+        if job.get('parent_version') != token:
+            job['parent_version'] = token
+            job['prior'] = source_link(row, rows, jobs, related)
+        dep = job.get('prior')
+        if action != 'decay':
+            continue
+        if not dep:
+            if source['status'] not in WORK:
+                job.update(status='blocked', note='Нет проверяемой последней позы гибели')
+            continue
+        if job.get('tail_sha') != dep['sha'] and job.get('tail_error') != dep['sha']:
+            job.update(status='retry', pending=dict(profile='terminal', source='last death key', death=dep))
+
+
+def schedulable(row, job):
+    return job['status'] in WORK and (row['action'] != 'decay' or bool(job.get('prior')))
+
+
+def motion_budget(row, job):
+    # A direct extraction of a donor key is not a solver attempt.
+    extra = sum(h['profile']=='terminal' for h in job['history'])
+    return budget(row)+extra
+
+
 def budget(row):
     # Each recording gets a first attempt before an expensive third pass on any single one.
     if row.get('unknown_timing'):
-        return 1
+        return 2 if row['action'] in ('attack','death') else 1
     return 4 if row['original'] else 5
 
 
@@ -59,6 +108,13 @@ def rank(row, job):
     keys = ['u_all_artifact_idlea_x4', 'u_all_artifact_walka_x4', 'u_all_axeman_idlea_x4',
             'u_all_axeman_walka_x4', 'u_all_phalanx_walka_x4', 'u_all_scythed_chariot_walka_x4']
     key = row['id']
+    if row['action'] in EVENTS:
+        new = [h for h in job['history'] if h['profile'] in
+               options(row, [])]
+        if not new:
+            pilot = {'phalanx':0, 'longsword':1, 'axeman':2}
+            return (-1, pilot.get(row['name'], 3), row['name'],
+                    {'death':0,'decay':1,'attack':2}[row['action']], key)
     if key in keys and job['attempts'] < 2:
         return (0, job['attempts'], keys.index(key), key)
     return (1, job['attempts'], 0 if row['original'] else 1 if row['action']=='idle' else
@@ -98,7 +154,15 @@ def plan(rows, jobs):
             except Exception as exc:
                 job.update(status='error', note='Чтение исходных кадров. '+str(exc)[:180])
                 continue
-        todo.append((row, job['history'], job['evidence']))
+        stats = dict(job['evidence'])
+        if row['action'] in EVENTS:
+            dep = job.get('prior')
+            if dep:
+                stats.update(starting_action=dep['action'], starting_score=round(dep['confidence'], 5),
+                             source_accepted=dep['accepted'])
+            if row['action']=='decay':
+                stats['strategy'] = 'Use the exact end key and refine against all registered remains views'
+        todo.append((row, job['history'], stats))
     if not todo:
         return
     log('Strata ' + ', '.join(j[0]['id'] for j in todo))
@@ -111,6 +175,9 @@ def plan(rows, jobs):
             log(key+' '+job['note'])
             continue
         job['misses'] = 0
+        if job.get('prior'):
+            dep = job['prior']
+            decision[dep['action']] = dep
         if decision['profile'] in ('detail','precision') and 'path' in job:
             decision.update(warm=job['path'], warm_sha=job['sha'])
         if job.get('path'):
@@ -156,7 +223,10 @@ def execute(row, jobs):
                                timeout=7200, check=True, creationflags=subprocess.CREATE_NO_WINDOW)
         result = verified_result(out, row)
         path = (out/'model.glb').relative_to(OUT).as_posix()
-        accept_attempt(job, result, plan['profile'], path, budget(row))
+        if plan['profile'] == 'terminal':
+            job['tail_sha'] = plan['death']['sha']
+        accept_attempt(job, result, plan['profile'], path, motion_budget(row, job)
+                       + int(plan['profile'] == 'terminal'))
         log(f"{key} {job['status']} {result['mean']:.6f} measured failures {diagnostics(result)['failed']}")
     except Exception as exc:
         problem = type(exc).__name__
@@ -165,7 +235,9 @@ def execute(row, jobs):
             if tail:
                 problem += ' ' + tail[-1][:190]
         job['history'].append(dict(profile=plan['profile'], error=problem))
-        job.update(status='retry' if len(job['history']) < budget(row) else 'error',
+        if plan['profile'] == 'terminal':
+            job['tail_error'] = plan['death']['sha']
+        job.update(status='retry' if len(job['history']) < motion_budget(row, job) else 'error',
                    attempts=len(job['history']), note=problem)
         log(key+' '+problem)
     job.pop('pending', None)
@@ -197,7 +269,8 @@ def run(limit, batch, retry):
     snapshot(jobs, 'starting')
     done, unavailable = 0, 0
     while not paused():
-        pending = [row for row in rows if jobs[row['id']]['status'] in WORK]
+        update_dependencies(rows, jobs)
+        pending = [row for row in rows if schedulable(row, jobs[row['id']])]
         if not pending or (limit and done >= limit):
             state = snapshot(jobs, 'paused' if pending else 'review')
             log(str(state))
@@ -209,7 +282,15 @@ def run(limit, batch, retry):
             continue
         pending.sort(key=lambda r: (0 if 'pending' in jobs[r['id']] else 1,
                                     jobs[r['id']].get('misses', 0), rank(r, jobs[r['id']])))
-        group = pending[:min(batch, limit-done if limit else batch)]
+        # A death and its dependent remains must never run from the same stale snapshot.
+        group = []
+        for candidate in pending:
+            if any(r['name'] == candidate['name'] and {r['action'], candidate['action']} ==
+                   {'death','decay'} for r in group):
+                continue
+            group.append(candidate)
+            if len(group) >= min(batch, limit-done if limit else batch):
+                break
         plan(group, jobs)
         ready = [r for r in group if 'pending' in jobs[r['id']]]
         if not ready:
@@ -219,7 +300,7 @@ def run(limit, batch, retry):
             continue
         if paused():
             break
-        if any(jobs[r['id']]['pending']['profile'] != 'replay' for r in ready):
+        if any(jobs[r['id']]['pending']['profile'] not in ('replay','terminal') for r in ready):
             try:
                 release()
             except Exception as exc:

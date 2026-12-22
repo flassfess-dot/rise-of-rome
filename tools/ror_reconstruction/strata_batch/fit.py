@@ -23,6 +23,17 @@ class Profile:
 
 
 PROFILES = {
+    'strike': Profile('strike, timed stance / peak / recovery with full-view silhouette fitting', 2., 320, 9., .48),
+    'swing': Profile('weapon arc and colour-guided moving extremities', 1.15, 375, 12., .34),
+    'lunge': Profile('large reach through flexible controls and weaker damping', .8, 460, 14., .22),
+    'recover': Profile('conservative follow-through with stronger pose regularization', 3.8, 280, 5., .83),
+    'collapse': Profile('continuous full-body tilt ending in the observed prone pose', 1.9, 320, 10., .56),
+    'tumble': Profile('wider tilt range and material-guided tracking in both directions', 1.2, 400, 12., .35),
+    'landing': Profile('flexible registration at the landing, refine the last limb motions', .78, 450, 15., .32),
+    'fall_track': Profile('stiffer fallback for multipart bodies and large equipment', 5., 340, 7., .72),
+    'settle': Profile('refine exact final death key against remains from all 32 directions', 4., 440, 12., .5),
+    'drape': Profile('match final death key to 3D remains surface with chroma constraints', 1.5, 400, 10., .5),
+    'surface': Profile('stronger geometry refit of terminal pose to 32 remains silhouettes', .8, 520, 15., .5),
     'anchor': Profile('keep a single verified source pose intact for a static object', 1., 0, 0, 0),
     'neutral': Profile('low motion, closest standing pose and conservative contour fit', 6., 115, 2.8, .68),
     'track': Profile('bidirectional surface correspondences, mobile articulated body', 2., 155, 4., .48),

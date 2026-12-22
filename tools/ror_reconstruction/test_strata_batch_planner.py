@@ -10,6 +10,9 @@ def row(**over):
     return base
 
 
+FORBIDDEN = ('anchor', 'fall', 'neutral', 'track')
+
+
 class Options(unittest.TestCase):
     def test_base_set(self):
         self.assertEqual(planner.options(row(), []), ['neutral', 'rigid', 'track', 'reach', 'guard'])
@@ -17,11 +20,37 @@ class Options(unittest.TestCase):
     def test_original_set(self):
         self.assertEqual(planner.options(row(original=True), []), ['precision', 'detail', 'guard'])
 
-    def test_death_action_fronts_fall(self):
-        self.assertEqual(planner.options(row(action='death'), [])[0], 'fall')
+    def test_static_decay_set(self):
+        self.assertEqual(planner.options(row(action='decay'), []), ['settle', 'drape', 'surface'])
 
-    def test_single_frame_fronts_anchor_then_fall(self):
-        self.assertEqual(planner.options(row(action='decay', frames=1), [])[:2], ['anchor', 'fall'])
+    def test_static_decay_drops_attempted(self):
+        self.assertEqual(planner.options(row(action='decay'), [{'profile': 'settle'}, {'profile': 'drape'}]),
+                         ['surface'])
+
+    def test_static_decay_never_offers_invalid(self):
+        opts = planner.options(row(action='decay'), [])
+        for name in FORBIDDEN:
+            self.assertNotIn(name, opts)
+
+    def test_death_fronts_collapse_tumble(self):
+        opts = planner.options(row(action='death'), [])
+        self.assertEqual(opts[:2], ['collapse', 'tumble'])
+        for name in FORBIDDEN:
+            self.assertNotIn(name, opts)
+
+    def test_attack_fronts_strike_swing(self):
+        opts = planner.options(row(action='attack'), [])
+        self.assertEqual(opts[:2], ['strike', 'swing'])
+        for name in FORBIDDEN:
+            self.assertNotIn(name, opts)
+
+    def test_death_never_repeats_attempted(self):
+        opts = planner.options(row(action='death'), [{'profile': 'tumble'}])
+        self.assertNotIn('tumble', opts)
+
+    def test_attack_never_repeats_attempted(self):
+        opts = planner.options(row(action='attack'), [{'profile': 'strike'}])
+        self.assertNotIn('strike', opts)
 
     def test_history_never_repeated(self):
         self.assertEqual(planner.options(row(), [{'profile': 'track'}, {'profile': 'guard'}]),
