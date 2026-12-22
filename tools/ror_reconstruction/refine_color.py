@@ -50,7 +50,7 @@ def samples(seq, angle, binary, rows=12, cap=6_000_000, patches=None,*,temporal=
 def projected_samples(seq,angle,xyz,faces,uv,rgb,rows,cap,patches=None,temporal=False):
     """Use negative U on occluders to omit them from a separate actor's atlas."""
     if temporal and (rows<seq.period or patches is not None):raise ValueError("Need every unweighted key")
-    if temporal:links=TemporalLinks()
+    if temporal:links=temporal if isinstance(temporal,TemporalLinks) else TemporalLinks()
     k=Kernels()
     o=seq.orbit
     pts=gpu(xyz/o.meters_per_pixel)

@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rise of Rome · Текстуры в движении</title>
+<style>
+:root{color-scheme:light dark;--bg:#f4f6f6;--paper:#fff;--line:#d4dfe1;--ink:#17232f;--dim:#465c69;--accent:#086853;--mark:#ddf6ee}
+@media(prefers-color-scheme:dark){:root{--bg:#0e161f;--paper:#152230;--line:#304358;--ink:#f2f6f9;--dim:#b5c8dc;--accent:#83edd5;--mark:#1c3e3a}}
+*{box-sizing:border-box}
+body{margin:0 auto;padding:24px clamp(12px,3vw,54px);max-width:1750px;background:var(--bg);color:var(--ink);font:16px/1.5 "Segoe UI",sans-serif;font-variant-numeric:tabular-nums}
+header,.links,.row,.tabs{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+h1,h2,p{margin:0}
+h1{font-size:clamp(23px,2.1vw,36px);font-weight:640;letter-spacing:-.03em}
+h2{font-size:clamp(19px,1.9vw,28px);font-weight:610}
+main{display:grid;grid-template-columns: minmax(0,1fr) clamp(315px,26vw,435px);gap:24px;align-items:start;margin-top:22px}
+aside,details{border:1px solid var(--line);border-radius:12px;background:var(--paper)}
+aside{overflow:hidden}
+.links{justify-content:flex-start;gap:20px}
+a{color:var(--accent);text-decoration-thickness:1px;text-underline-offset:4px}
+small,.dim{font-size:14px;color:var(--dim)}
+.accent{color:var(--accent);font-weight:600}
+video{display:block;width:100%;aspect-ratio:16/9;background:#0f1822;border-radius:12px;margin:12px 0}
+#units{max-height:73vh;overflow-y:auto;scrollbar-color:var(--line) transparent}
+#units button,.legend{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px;width:100%;text-align:left;padding:11px 15px}
+button{color:inherit;font:inherit;background:transparent;border:0;cursor:pointer}
+#units button{font-size:15px;border-top:1px solid var(--line);min-height:48px}
+button span:last-child{font-size:14px}
+.legend{color:var(--dim);font-size:14px;font-weight:600}
+[aria-pressed=true]{background:var(--mark);color:var(--accent);font-weight:600}
+button:focus-visible{outline:2px solid var(--accent);outline-offset:-3px}
+button:hover,a:hover{color:var(--accent);text-decoration:underline}
+.tabs{gap:6px;justify-content:flex-start}
+.tabs button{border:1px solid var(--line);border-radius:8px;padding:8px 13px;font-size:15px}
+.metrics{display:flex;flex-wrap:wrap;gap:12px 35px;margin:18px 0}
+.metrics b{display:block;font-size:clamp(18px,1.5vw,25px);font-weight:600}
+details{padding:10px 15px;font-size:15px}
+summary{cursor:pointer}
+details p{margin:9px 0}
+@media(max-width:980px){main{grid-template-columns:1fr;gap:20px}#units{max-height:45vh}body{padding-top:14px}.tabs button{min-height:44px}}
+</style>
+</head>
+<body>
+<header>
+<div><small>RISE OF ROME · 3D</small><h1>Текстуры в движении</h1>
+<p class="dim">45 моделей · 32 ракурса · 56 480 кадров проверки</p></div>
+<nav class="links"><a href="all.mp4">Вся коллекция</a><a href="baskets.mp4">Корзины</a><a href="audit.csv">Таблица CSV</a></nav>
+</header>
+<main>
+<section>
+<div class="row"><h2 id="name"></h2><span id="status" class="accent" aria-live="polite"></span></div>
+<video id="film" controls muted loop playsinline preload="metadata" aria-label="Игровой спрайт и две версии модели"></video>
+<div class="row"><nav class="tabs" id="views" aria-label="Переход к ракурсу"></nav><div class="links"><a id="open">Видео</a><a id="glb">Модель GLB</a></div></div>
+<div class="metrics" id="numbers"></div>
+<details><summary>Как читать сравнение</summary>
+<p>Слева игровой спрайт, в центре предыдущий экспорт, справа итоговая модель. У каждой камеры показан полный цикл за две секунды. Для десяти моделей, где фильтр не прошёл проверку деталей или движения, показана одна и та же версия.</p>
+<p>Доля скачков показывает, как часто у модели цвет соседних фаз меняется больше чем на 20 из 255 хотя бы в одном канале. Учитываются только пиксели, где у оригинала все каналы меняются не более чем на 5. Меньшее значение означает более стабильный цвет.</p>
+<p>Контраст измерен по направлению цветового перехода на заметных границах игрового спрайта. Показано отношение итогового контраста к прежнему. Значение выше 100% означает усиление таких границ относительно предыдущего экспорта. Ошибка RGB показывает среднее абсолютное отклонение от оригинала по каналам. Она может вырасти, когда исчезает зерно.</p>
+<p>У трёх работников с корзинами менялась также геометрия. Для жреца показаны версии до и после отдельной правки рясы. У остальных менялась только текстура или сохранялся прежний файл.</p></details>
+</section>
+<aside aria-label="Выбор модели"><div class="legend"><span>Модель</span><span>Скачки до → после</span></div><div id="units"></div></aside>
+</main>
+<script type="application/json" id="dataset">__RECORDS__</script>
+<script>
+"use strict";
+const get=id=>document.getElementById(id);
+const rows=JSON.parse(get("dataset").textContent);
+const video=get("film");
+const display=(n,d=1)=>n.toLocaleString("ru-RU",{minimumFractionDigits:d,maximumFractionDigits:d});
+const pct=n=>display(100*n)+"%";
+const jumps=r=>pct(r.before.jumps)+" → "+pct(r.after.jumps);
+const buttons=rows.map((r,i)=>{
+  const button=document.createElement("button");
+  const label=document.createElement("span"),numbers=document.createElement("span");
+  label.textContent=r.name;
+  numbers.textContent=jumps(r);
+  button.append(label,numbers);
+  button.addEventListener("click",()=>choose(i,true));
+  get("units").append(button);
+  return button;
+});
+function choose(i,play){
+  const r=rows[i];
+  buttons.forEach((b,j)=>b.setAttribute("aria-pressed",String(i===j)));
+  get("name").textContent=r.name;
+  get("status").textContent=r.status;
+  get("glb").href=r.model;
+  get("open").href=r.video;
+  video.poster=r.poster;
+  video.src=r.video;
+  video.load();
+  if(play)video.play().catch(()=>{});
+  const metrics=[["Доля скачков",jumps(r)],["Контраст к прежнему",pct(r.after.contrast/r.before.contrast)],["Ошибка RGB из 255",display(r.before.mae,2)+" → "+display(r.after.mae,2)],["Проверено кадров",r.total]];
+  get("numbers").replaceChildren(...metrics.map(([key,value])=>{
+    const item=document.createElement("div"),title=document.createElement("small"),data=document.createElement("b");
+    title.textContent=key;
+    data.textContent=value;
+    item.append(title,data);
+    return item;
+  }));
+  get("views").replaceChildren(...r.clips.map(ch=>{
+    const button=document.createElement("button");
+    button.textContent="D"+String(ch.view).padStart(2,"0")+(ch.detail?" крупно":"");
+    button.addEventListener("click",()=>{video.currentTime=ch.start;video.play().catch(()=>{});});
+    return button;
+  }));
+}
+video.addEventListener("timeupdate",()=>{
+  Array.from(get("views").children).forEach((b,i)=>b.setAttribute("aria-pressed",String(i===Math.floor(video.currentTime/2))));
+});
+choose(0,false);
+</script>
+</body></html>

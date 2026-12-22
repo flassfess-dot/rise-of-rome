@@ -56,10 +56,10 @@ def interpolate(theta,hh,ww,cyclic):
 
 
 @torch.no_grad()
-def recover(tex,rays,sx,sy,prior,smooth,*,cyclic=True,iters=24):
+def recover(tex,rays,sx,sy,prior,smooth,*,cyclic=True,iters=24,extent=1024):
     # Layout of the original priest_drape texture in the padded square.
     # Solve only a coarse residual, keeping the approved folds in the prior.
-    L,T,W,H=(1040,20,992,884) if cyclic else (0,0,1024,1024)
+    L,T,W,H=(1040,20,992,884) if cyclic else (0,0,extent,extent)
     xy=rays[:,:2]
     u,v=(xy*(len(tex)-1)).T
     selected=(u>=L-.25)&(u<=(L+W-1)+1.25)&(v>=T-.25)&(v<=T+H-1+.25)

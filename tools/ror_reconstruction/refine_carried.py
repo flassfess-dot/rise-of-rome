@@ -6,7 +6,7 @@ import numpy as np
 SUPPORTED=("villager_forager","villager_forager_carry","villager_farmer_carry")
 
 
-def item_faces(welded,count):
+def item_faces(welded,count,cargo=()):
     # All UV copies of a geometric vertex have already been merged for this
     # connectivity test. Do not rely on GLB vertex order after import.
     parent=np.arange(int(welded.max())+1)
@@ -20,7 +20,12 @@ def item_faces(welded,count):
     ids,counts=np.unique(parent,return_counts=True)
     label=ids[counts==count]
     if len(label)!=1:raise ValueError("Rigid component is ambiguous")
-    return parent[welded[:,0]]==label[0]
+    if not cargo:return parent[welded[:,0]]==label[0]
+    # The shell and its contents must move as one, with a separate body.
+    if (len(counts)!=len(cargo)+2 or np.count_nonzero(counts>count)!=1
+            or sorted(counts[counts<count])!=sorted(cargo)):
+        raise ValueError("Check isolated load components")
+    return np.isin(parent[welded[:,0]],ids[counts<=count])
 
 
 def cap_indices(xyz,length):
@@ -53,7 +58,7 @@ class Carried:
     def __init__(self,folder,mesh,faces,welded,feature=False):
         self.feature=feature
         meta=json.loads((folder/('feature.json' if feature else 'basket.json')).read_bytes())
-        self.face=item_faces(welded,meta['vertices' if feature else 'basket_vertices'])
+        self.face=item_faces(welded,meta['vertices' if feature else 'basket_vertices'],meta.get('cargo_vertices',()))
         self.indices=np.unique(faces[self.face])
         def weights(name):
             group=mesh.vertex_groups[name]
